@@ -47,6 +47,9 @@
                 (python3.withPackages (ps: [
                   ps.fonttools
                   ps.skia-pathops
+                  # The audit's heading anchors have to match Zola's, and
+                  # `slug` transliterates before it hyphenates.
+                  ps.unidecode
                 ]))
               ];
 
