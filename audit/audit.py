@@ -623,9 +623,16 @@ def readme_heading_findings(readme: str) -> list[str]:
 
 
 def slug(title: str) -> str:
-    """The anchor Zola gives a heading."""
-    text = re.sub(r"[^\w\s-]", "", title.replace("`", "").lower())
-    return re.sub(r"\s+", "-", text.strip())
+    """The anchor Zola gives a heading.
+
+    Zola runs headings through the `slug` crate, which turns every run of
+    characters that are not ASCII alphanumerics into one hyphen and trims the
+    ends. Deleting punctuation instead gives `http3` for `HTTP/3`, where the
+    page carries `http-3`, so a correct link in a guide reads as broken.
+    """
+    text = title.replace("`", "").lower()
+    text = re.sub(r"[^a-z0-9]+", "-", text)
+    return text.strip("-")
 
 
 def headings(text: str, level: int) -> list[str]:
