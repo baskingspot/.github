@@ -363,3 +363,12 @@ class SlugTest(unittest.TestCase):
 
     def test_backticks_do_not_split(self) -> None:
         self.assertEqual("use-std-io", audit.slug("Use `std.Io`"))
+
+    def test_a_latin_accent_is_transliterated(self) -> None:
+        self.assertEqual("hehe", audit.slug("héhé"))
+
+    def test_a_dotted_capital_i_is_transliterated(self) -> None:
+        self.assertEqual("input", audit.slug("İnput"))
+
+    def test_a_non_latin_heading_is_transliterated(self) -> None:
+        self.assertEqual("ri-ben", audit.slug("日本"))

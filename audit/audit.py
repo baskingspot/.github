@@ -20,10 +20,16 @@ import re
 import subprocess
 import sys
 import tempfile
+import unicodedata
 import urllib.request
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
+
+try:
+    from unidecode import unidecode as _unidecode
+except ImportError:  # pragma: no cover - the dev shell provides it
+    _unidecode = None
 from typing import Any
 
 import repo_labels
@@ -625,13 +631,25 @@ def readme_heading_findings(readme: str) -> list[str]:
 def slug(title: str) -> str:
     """The anchor Zola gives a heading.
 
-    Zola runs headings through the `slug` crate, which turns every run of
-    characters that are not ASCII alphanumerics into one hyphen and trims the
-    ends. Deleting punctuation instead gives `http3` for `HTTP/3`, where the
-    page carries `http-3`, so a correct link in a guide reads as broken.
+    Zola runs headings through the `slug` crate: it transliterates to ASCII,
+    collapses every run of non-ASCII-alphanumerics to one hyphen, and trims the
+    ends. Deleting punctuation instead gives `http3` for `HTTP/3` where the page
+    carries `http-3`, so a correct link reads as broken.
+
+    Transliteration is the part that is easy to miss: the crate turns `héhé`
+    into `hehe` and `日本` into `ri-ben`. Without `unidecode` this falls back to
+    NFKD, which handles Latin accents but leaves other scripts empty.
     """
-    text = title.replace("`", "").lower()
-    text = re.sub(r"[^a-z0-9]+", "-", text)
+    text = title.replace("`", "")
+    if _unidecode is not None:
+        text = _unidecode(text)
+    else:
+        text = "".join(
+            char
+            for char in unicodedata.normalize("NFKD", text)
+            if not unicodedata.combining(char)
+        )
+    text = re.sub(r"[^a-z0-9]+", "-", text.lower())
     return text.strip("-")
 
 
