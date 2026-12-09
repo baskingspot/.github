@@ -37,6 +37,7 @@ fmt:
 test:
     cd audit && python3 -m unittest -v test_repo_settings test_audit
     cd scaffold && python3 -m unittest -v test_incubate
+    cd scripts && python3 -m unittest -v test_update_deps
 
 [doc("Everything CI runs")]
 [group("ci")]
