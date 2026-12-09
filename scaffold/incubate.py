@@ -69,8 +69,13 @@ self-hosted-runner:
     - ubuntu-26.04
 """
 
+# Keep in step with templates/zig-library/.ziglint.zon in baskingspot/nix, so
+# a repo made by `nix flake init` and one made here start the same.
 ZIGLINT = """.{
     .paths = .{ "build.zig", "src" },
+    .rules = .{
+        .Z024 = .{ .max_length = 100 },
+    },
 }
 """
 

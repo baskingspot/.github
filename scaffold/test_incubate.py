@@ -56,6 +56,19 @@ class TextTest(unittest.TestCase):
                 text, rf'\[doc\("[^"]+"\)\]\n\[group\("[a-z]+"\)\]\n{recipe}'
             )
 
+    def test_the_ziglint_config_keeps_the_house_line_length(self) -> None:
+        # A path that does not exist is a ziglint error, so the list holds only
+        # what `zig init` writes.
+        self.assertEqual(
+            inc.ZIGLINT,
+            ".{\n"
+            '    .paths = .{ "build.zig", "src" },\n'
+            "    .rules = .{\n"
+            "        .Z024 = .{ .max_length = 100 },\n"
+            "    },\n"
+            "}\n",
+        )
+
     def test_the_workflows_pin_the_gh_actions_release_by_sha_with_its_tag(self) -> None:
         for text in (inc.render_ci(SHA, "v1.2.3"), inc.render_zizmor(SHA, "v1.2.3")):
             self.assertIn(f"@{SHA} # v1.2.3", text)
