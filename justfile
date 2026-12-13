@@ -37,7 +37,7 @@ fmt:
 test:
     cd audit && python3 -m unittest -v test_repo_settings test_audit
     cd scaffold && python3 -m unittest -v test_incubate
-    cd scripts && python3 -m unittest -v test_update_deps
+    cd scripts && python3 -m unittest -v test_update_deps test_worktree_sweep
 
 [doc("Everything CI runs")]
 [group("ci")]
@@ -72,6 +72,12 @@ release-prep VERSION:
 [no-cd]
 bump-deps *ARGS:
     python3 {{ justfile_directory() }}/scripts/update-deps.py {{ ARGS }}
+
+[doc("Report dead worktree registrations, worktrees outside ~/code/.worktrees, and local branches already on main. Add --apply to clear them, or --repo NAME for one checkout")]
+[group("audit")]
+[no-cd]
+worktrees *ARGS:
+    python3 {{ justfile_directory() }}/scripts/worktree-sweep.py {{ ARGS }}
 
 [doc("Audit every public repo in the org for conformance: metadata, files, justfile and workflow style, README hygiene, the brand marks, site registration, and files that repeat. Pass a repo name to audit one. Needs gh. Exit 1 on any error")]
 [group("audit")]
