@@ -95,7 +95,7 @@ class UnchangedTest(unittest.TestCase):
         text = inc.render_justfile("mylib", "Does a thing.")
         self.assertEqual(
             hashlib.sha256(text.encode()).hexdigest(),
-            "b724a1dfb92744b8938600787f8464a64f4e2f7a9cb2c347633efcf973a25a84",
+            "c790bb583c4e60e640c17725d8d67d6d015a3a770b3136aac927780ca2ac7127",
         )
         self.assertNotIn("check: test", text)
         self.assertIn("\n    ziglint\n", text)
@@ -104,7 +104,7 @@ class UnchangedTest(unittest.TestCase):
         text = inc.render_agents("mylib", "Does a thing.")
         self.assertEqual(
             hashlib.sha256(text.encode()).hexdigest(),
-            "bf96c7cdd62804070a8f13f6c3b3d8cee965d1419de3f47ee85ba2b24deeefc9",
+            "17d0164bf5cd7df250275b3e62ba7e0713609cc24e33bdfc83b899911d8fe77d",
         )
 
 

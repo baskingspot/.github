@@ -16,7 +16,7 @@ The rule exists for robots as much as for people. A formatter ends the argument 
 
 | Language                        | Formatter                          | Linter or checker                    | Comes from                                                   |
 | ------------------------------- | ---------------------------------- | ------------------------------------ | ------------------------------------------------------------ |
-| Zig                             | `zig fmt`                          | `ziglint`                            | the flake, `zig` module                                      |
+| Zig                             | `ziglint fmt`                      | `ziglint`                            | the flake, `zig` module                                      |
 | Nix                             | `nixfmt`, through `nix fmt`        | `statix`, `deadnix`                  | the flake, `base` module                                     |
 | Python                          | `ruff format`                      | `ruff check`, and `ty` for types     | `uvx` when a `pyproject.toml` exists, else the flake         |
 | Shell                           | `shfmt`                            | `shellcheck`, always                 | the flake, `shell` module                                    |
