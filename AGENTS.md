@@ -8,7 +8,7 @@ The org's own repo. It holds the profile README, the voice guide, the LLM disclo
 
 ## Environment
 
-The flake is the tool contract. `nix develop` provides every tool, and the `.envrc` loads it through direnv. Nothing comes from the system PATH. If a tool is missing, add it to the flake.
+The flake is the tool contract. Direnv loads the dev shell from `.envrc`, and the shell is already in it. Nothing comes from the system PATH. Run commands directly. For another directory's dev shell, use `direnv exec <dir> <command>`. If a tool is missing, add it to the flake.
 
 The justfile is the command interface:
 

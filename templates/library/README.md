@@ -55,7 +55,7 @@ TODO: add `examples/` as the third bullet if the repo has one, then any repo-spe
 just ci
 ```
 
-`nix develop` provides the toolchain. `just` lists the recipes, and `just ci` runs what CI runs.
+Direnv loads the dev shell. `just` lists the recipes, and `just ci` runs what CI runs.
 
 ## License
 

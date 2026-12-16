@@ -104,7 +104,7 @@ class UnchangedTest(unittest.TestCase):
         text = inc.render_agents("mylib", "Does a thing.")
         self.assertEqual(
             hashlib.sha256(text.encode()).hexdigest(),
-            "17d0164bf5cd7df250275b3e62ba7e0713609cc24e33bdfc83b899911d8fe77d",
+            "0ae9142ff1063127c13d36d0dd7f93ce24fa72d4df499d4b269aa29bd3f9af98",
         )
 
 

@@ -75,7 +75,7 @@ ZIGLINT = """.{
 """
 
 # The current stable Zig, and where a repo records which versions it supports.
-ENVIRONMENT = """Zig 0.17, the current stable. The flake is the tool contract, from `baskingspot/nix`: `nix develop` provides Zig, `ziglint`, and the base tools, and nothing comes from the system PATH. The justfile is the command interface: `just test`, `just lint`, `just ci`. Run `just fmt` before you commit.
+ENVIRONMENT = """Zig 0.17, the current stable. The flake is the tool contract, from `baskingspot/nix`: direnv loads the dev shell from `.envrc`, which provides Zig, `ziglint`, and the base tools. Nothing comes from the system PATH. The shell is already in it, so run commands directly. For another directory's dev shell, use `direnv exec <dir> <command>`. The justfile is the command interface: `just test`, `just lint`, `just ci`. Run `just fmt` before you commit.
 
 `build.zig.zon`'s `minimum_zig_version` names the release line, and the flake follows it with `zig.fromBuildZon`. A repo that must also build on the previous release imports that version too, gives it its own shell, and runs the suite there. Say which versions this repo supports here, in this paragraph, so there is one place to look."""
 
@@ -108,7 +108,7 @@ This project is incubating. It is unstable, its API will change, and it is not r
 
 ## Work on it
 
-`nix develop` provides the toolchain, and `just ci` runs what CI runs.
+Direnv loads the dev shell, and `just ci` runs what CI runs.
 
 ## License
 

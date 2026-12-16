@@ -46,7 +46,7 @@ If the guide has a `# Limits` chapter, `## What is in it` ends with a `Not imple
 3. `examples/`, when the repo has one.
 4. Repo-specific documents, such as a security policy or a readiness file.
 
-`## Work on it` says `nix develop` provides the toolchain and `just ci` runs what CI runs. It lists extra recipes only when a contributor needs them.
+`## Work on it` says direnv loads the dev shell and `just ci` runs what CI runs. It lists extra recipes only when a contributor needs them.
 
 `## License` names the license, links `LICENSE`, links `THIRD_PARTY.md` when code is adapted, and says the logo files are not covered.
 
