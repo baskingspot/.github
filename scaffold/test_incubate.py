@@ -120,7 +120,11 @@ class TemplateTest(unittest.TestCase):
 class ZigInitTest(unittest.TestCase):
     """The fix-ups for the tree `zig init` writes."""
 
-    ROOT_ZIG = 'try writer.print("Run `zig build test` to run the tests.\\n", .{});\n'
+    ROOT_ZIG = (
+        "//! By convention, root.zig is the root source file when making a package.\n"
+        'const std = @import("std");\n'
+        'try writer.print("Run `zig build test` to run the tests.\\n", .{});\n'
+    )
     MAIN_ZIG = (
         "    // Try command `zig build test --fuzz -Doptimize=ReleaseFast` to see if "
         "it manages to fail this test case!\n"
@@ -131,6 +135,19 @@ class ZigInitTest(unittest.TestCase):
         (root / "src" / "root.zig").write_text(self.ROOT_ZIG)
         (root / "src" / "main.zig").write_text(self.MAIN_ZIG)
         (root / "build.zig").write_text("pub fn build(b: *std.Build) void {}\n")
+
+    def test_the_doc_comment_is_separated_from_the_import_block(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self.make_tree(root)
+            inc.patch_zig_init(root)
+            lines = (root / "src" / "root.zig").read_text().splitlines()
+            self.assertEqual(
+                lines[0],
+                "//! By convention, root.zig is the root source file when making a package.",
+            )
+            self.assertEqual(lines[1], "")
+            self.assertEqual(lines[2], 'const std = @import("std");')
 
     def test_the_print_without_placeholders_becomes_a_write_all(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

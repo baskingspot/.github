@@ -319,6 +319,15 @@ def template_ref(override: str | None) -> str:
 
 def patch_zig_init(directory: Path) -> None:
     """Fix what `zig init` writes that a baskingspot repo does not ship."""
+    # ziglint Z039: the file doc comment heads the import block, with one
+    # blank line between them.
+    replace_once(
+        directory / "src" / "root.zig",
+        "//! By convention, root.zig is the root source file when making a package.\n"
+        'const std = @import("std");',
+        "//! By convention, root.zig is the root source file when making a package.\n"
+        '\nconst std = @import("std");',
+    )
     # ziglint Z034: a print with no placeholders is a writeAll.
     replace_once(
         directory / "src" / "root.zig",
