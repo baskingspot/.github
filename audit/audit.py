@@ -1059,6 +1059,10 @@ def report(repos: dict[str, Repo], org: list[Finding], repeated: list[str]) -> i
 
 INCUBATION_LIMIT_DAYS = 90
 
+# Repos that are not libraries or programs. The audit skips them by name.
+# `ideas` is the org's issue tracker: a README and issues, nothing to audit.
+TRACKERS = ("ideas",)
+
 
 def stage_finding(name: str, detail: dict[str, Any], now: datetime) -> Finding | None:
     """What to say about a repo whose stage is not `stable`, or None if it is stable.
@@ -1085,6 +1089,18 @@ def stage_finding(name: str, detail: dict[str, Any], now: datetime) -> Finding |
     )
 
 
+def exempt_finding(name: str, detail: dict[str, Any], now: datetime) -> Finding | None:
+    """What to say about a repo the audit does not judge, or None if it does."""
+    if name in TRACKERS:
+        return Finding(
+            "info",
+            name,
+            "tracker",
+            f"{name} is an issue tracker, so it is not audited",
+        )
+    return stage_finding(name, detail, now)
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--repo", help="audit one repo, by name")
@@ -1106,7 +1122,7 @@ def main() -> int:
                 continue
             # The list endpoint omits some settings, so read each repo itself.
             detail = gh_json(f"repos/{ORG}/{name}")
-            note = stage_finding(name, detail, now)
+            note = exempt_finding(name, detail, now)
             if note is not None:
                 staged.append(note)
                 continue

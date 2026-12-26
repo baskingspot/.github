@@ -64,6 +64,22 @@ class StageTest(unittest.TestCase):
         assert finding is not None
         self.assertEqual(finding.level, "info")
 
+    def test_the_ideas_tracker_is_not_audited(self) -> None:
+        finding = audit.exempt_finding(
+            "ideas", repo("incubating", "2026-10-01T00:00:00Z"), NOW
+        )
+        assert finding is not None
+        self.assertEqual(finding.level, "info")
+        self.assertIn("issue tracker", finding.message)
+
+    def test_the_ideas_tracker_skips_the_incubation_clock(self) -> None:
+        finding = audit.exempt_finding(
+            "ideas", repo("incubating", "2025-01-01T00:00:00Z"), NOW
+        )
+        assert finding is not None
+        self.assertEqual(finding.level, "info")
+        self.assertNotIn("incubating for", finding.message)
+
 
 class PhraseTests(unittest.TestCase):
     def test_reserved_seats_are_found_singular_and_plural(self) -> None:
