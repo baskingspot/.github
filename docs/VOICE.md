@@ -1,8 +1,8 @@
 # Voice
 
-Accepted 2026-10-15. Matt: "I think this is good!" Two choices in it are
-my defaults, not his answers: contractions are fine in narrative text, and
-the STE rules apply only to procedure and reference (see Registers).
+Accepted 2026-10-15. Matt: "I think this is good!" Two choices settled
+2026-12-26: contractions are fine in narrative text, and the STE rules apply
+only to procedure and reference (see Registers).
 
 How baskingspot writes: READMEs, guides, API docs, the org profile, the
 site, issue and PR text. stdx's `docs/VOICE.md` stays in force for stdx
@@ -187,12 +187,12 @@ twice. They appear in the org bio, the front page and its description and
 social meta tags, and the profile README's opening. Change them in all four
 at once.
 
-**Open question for Matt:** does the no-contractions rule from stdx's guide
-become org policy, or does it stay limited to procedure and reference? The
-evidence points two ways. In September, stiff no-contraction prose in a PR
+**Settled 2026-12-26:** the no-contractions rule from stdx's guide stays
+limited to procedure and reference. Plain speech keeps contractions. The
+evidence pointed two ways. In September, stiff no-contraction prose in a PR
 body read as machine-written to Matt. In October he faulted another PR body
-for ignoring the github skill, which specifies STE. My recommendation: STE
-for procedure and reference, plain speech for narrative.
+that did not follow the github skill, which specifies STE. The split answers
+both: STE for procedure and reference, plain speech for narrative.
 
 ## Before it ships
 
