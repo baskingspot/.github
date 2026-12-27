@@ -32,6 +32,7 @@ except ImportError:  # pragma: no cover - the dev shell provides it
     _unidecode = None
 from typing import Any
 
+import release_tags
 import repo_labels
 import repo_settings
 
@@ -156,11 +157,16 @@ def readme_tagline(readme: str) -> str | None:
 
 
 def latest_release() -> tuple[str, str]:
-    tag = str(gh_json(f"repos/{ORG}/gh-actions/releases/latest")["tag_name"])
-    sha = run(
-        "gh", "api", f"repos/{ORG}/gh-actions/commits/{tag}", "--jq", ".sha"
-    ).strip()
-    return tag, sha
+    """The newest gh-actions tag and its commit SHA.
+
+    gh-actions tags releases without creating GitHub Release objects after
+    v0.14.1, so /releases/latest is not the newest release.
+    """
+    tags = gh_json(f"repos/{ORG}/gh-actions/tags?per_page=100")
+    newest = release_tags.newest_tag(tags)
+    if newest is None:
+        raise RuntimeError(f"{ORG}/gh-actions has no vX.Y.Z tag")
+    return newest
 
 
 def check_metadata(repo: Repo, roster: dict[str, dict[str, str]]) -> None:
@@ -276,12 +282,24 @@ def release_findings(
     return errors
 
 
-def install_findings(name: str, version: str, readme: str, guide: str) -> list[str]:
-    """A released library's install command names the site's version path."""
+INSTALL_COMMAND = re.compile(r"^\s*zig fetch --save\s+\S+")
+
+
+def install_findings(
+    name: str, version: str, readme: str, guide: str, *, program: bool = False
+) -> list[str]:
+    """A released library's install command names the site's version path.
+
+    A program is installed through its package manager, so it has no library
+    install URL. The match is anchored to a command line, so prose that
+    mentions `zig fetch --save` does not count as an install command.
+    """
+    if program:
+        return []
     want = f"https://baskingspot.dev/{name}/v{version}.tar.gz"
     errors = []
     for label, text in (("README.md", readme), ("docs/content/_index.md", guide)):
-        lines = [line for line in text.splitlines() if "zig fetch --save" in line]
+        lines = [line for line in text.splitlines() if INSTALL_COMMAND.match(line)]
         if lines and not any(want in line for line in lines):
             errors.append(f"{label}: the install command should be {want}")
     return errors
@@ -368,6 +386,7 @@ def check_release(repo: Repo) -> None:
         version,
         repo.read("README.md") or "",
         repo.read("docs/content/_index.md") or "",
+        program=repo.read(".github/release.yaml") is not None,
     )
     for error in errors:
         repo.add("error", "release", error)

@@ -21,6 +21,8 @@ import subprocess
 import sys
 from typing import Any
 
+import release_tags
+
 ORG = "baskingspot"
 MINOR_SECTIONS = ("Added", "Changed", "Removed", "Deprecated")
 PATCH_SECTIONS = ("Fixed", "Security")
@@ -71,6 +73,13 @@ def bump(tag: str, sections: dict[str, int]) -> str:
     return f"0.{minor}.{patch + 1}"
 
 
+def latest_tag(repo: str) -> str | None:
+    """The repo's newest vX.Y.Z tag, whether or not it has a GitHub Release."""
+    tags = gh(f"repos/{ORG}/{repo}/tags?per_page=100") or []
+    newest = release_tags.newest_tag(tags)
+    return None if newest is None else newest[0]
+
+
 def main() -> int:
     repos = sys.argv[1:] or [
         item["name"] for item in (gh(f"orgs/{ORG}/repos?per_page=100&type=all") or [])
@@ -81,10 +90,9 @@ def main() -> int:
         if not info or info.get("archived"):
             continue
         branch = info.get("default_branch", "main")
-        release = gh(f"repos/{ORG}/{repo}/releases/latest")
-        if not release:
+        tag = latest_tag(repo)
+        if tag is None:
             continue
-        tag = release["tag_name"]
         compare = gh(f"repos/{ORG}/{repo}/compare/{tag}...{branch}")
         ahead = compare["ahead_by"] if compare else 0
         sections = unreleased(repo)

@@ -6,6 +6,7 @@ import unittest
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
+from unittest.mock import patch
 
 
 def _load() -> Any:
@@ -270,6 +271,58 @@ class InstallCommandTests(unittest.TestCase):
 
     def test_a_repo_without_an_install_line_is_not_flagged(self) -> None:
         self.assertEqual(audit.install_findings("cli", "0.1.0", "# cli\n", ""), [])
+
+    def test_prose_mentioning_the_command_is_not_an_install_line(self) -> None:
+        guide = (
+            "A tool that adds its own checks can run ziglint's rules itself. Add the\n"
+            "package with `zig fetch --save`, and import its module in `build.zig`:\n"
+        )
+        self.assertEqual(audit.install_findings("ziglint", "0.13.2", "", guide), [])
+
+    def test_an_indented_command_line_is_checked(self) -> None:
+        line = "    zig fetch --save git+https://github.com/baskingspot/cli\n"
+        errors = audit.install_findings("cli", "0.1.0", line, "")
+        self.assertEqual(len(errors), 1)
+        self.assertIn("README.md", errors[0])
+
+    def test_a_program_has_no_library_install_url(self) -> None:
+        line = "zig fetch --save git+https://github.com/baskingspot/ziglint\n"
+        self.assertEqual(
+            audit.install_findings("ziglint", "0.13.2", line, line, program=True),
+            [],
+        )
+
+
+class NewestTagTests(unittest.TestCase):
+    def test_newest_tag_orders_versions_numerically(self) -> None:
+        tags = [
+            {"name": "v0.9.0", "commit": {"sha": "a"}},
+            {"name": "v0.17.0", "commit": {"sha": "b"}},
+            {"name": "v0.10.0", "commit": {"sha": "c"}},
+        ]
+        self.assertEqual(audit.release_tags.newest_tag(tags), ("v0.17.0", "b"))
+
+    def test_non_semver_and_sha_less_tags_are_ignored(self) -> None:
+        tags = [
+            {"name": "nightly", "commit": {"sha": "a"}},
+            {"name": "v0.18.0", "commit": {}},
+            {"name": "v0.16.1", "commit": {"sha": "b"}},
+        ]
+        self.assertEqual(audit.release_tags.newest_tag(tags), ("v0.16.1", "b"))
+
+    def test_no_tags_has_no_newest_tag(self) -> None:
+        self.assertIsNone(audit.release_tags.newest_tag([]))
+
+    def test_latest_release_reads_the_tags_endpoint(self) -> None:
+        tags = [
+            {"name": "v0.14.1", "commit": {"sha": "old"}},
+            {"name": "v0.17.0", "commit": {"sha": "new"}},
+        ]
+        with patch.object(audit, "gh_json", return_value=tags) as gh_json:
+            self.assertEqual(audit.latest_release(), ("v0.17.0", "new"))
+        gh_json.assert_called_once_with(
+            "repos/baskingspot/gh-actions/tags?per_page=100"
+        )
 
 
 class DependencyUrlTests(unittest.TestCase):
