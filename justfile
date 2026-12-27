@@ -35,7 +35,7 @@ fmt:
 [doc("Run the tests for the audit and the settings tool, which need no network")]
 [group("test")]
 test:
-    cd audit && python3 -m unittest -v test_repo_settings test_audit
+    cd audit && python3 -m unittest -v test_repo_settings test_repo_labels test_audit
     cd scaffold && python3 -m unittest -v test_incubate
     cd scripts && python3 -m unittest -v test_update_deps test_worktree_sweep
 

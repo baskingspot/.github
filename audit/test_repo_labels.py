@@ -30,24 +30,24 @@ class PlanTest(unittest.TestCase):
         created = {
             change.name: change for change in changes if change.action == "create"
         }
-        self.assertIn("priority:10-now", created)
-        body = created["priority:10-now"].body or {}
+        self.assertIn("priority:next", created)
+        body = created["priority:next"].body or {}
         self.assertEqual("d93f0b", body["color"])
 
     def test_a_wrong_color_is_an_update_not_a_second_copy(self) -> None:
         changes, _ = rl.plan(
             have(
                 (
-                    "priority:10-now",
+                    "priority:next",
                     "000000",
-                    "Do this before anything else in the org.",
+                    "Yes, do this next.",
                 )
             )
         )
 
         actions = [(change.action, change.name) for change in changes]
-        self.assertIn(("update", "priority:10-now"), actions)
-        self.assertNotIn(("create", "priority:10-now"), actions)
+        self.assertIn(("update", "priority:next"), actions)
+        self.assertNotIn(("create", "priority:next"), actions)
 
     def test_a_superseded_label_is_deleted(self) -> None:
         changes, _ = rl.plan(have(("bug", "d73a4a", "Something is not working")))
@@ -63,9 +63,9 @@ class PlanTest(unittest.TestCase):
     def test_an_empty_description_on_github_matches_a_written_one_only_when_equal(
         self,
     ) -> None:
-        changes, _ = rl.plan(have(("blocked", "b4a7d6", "")))
+        changes, _ = rl.plan(have(("priority:deferred", "c5def5", "")))
 
-        self.assertIn("update blocked", [str(change) for change in changes])
+        self.assertIn("update priority:deferred", [str(change) for change in changes])
 
 
 class ApplyTest(unittest.TestCase):
@@ -82,9 +82,9 @@ class ApplyTest(unittest.TestCase):
                 sent.append((method, path, body))
 
         changes = [
-            rl.Change("create", "blocked", {"color": "b4a7d6", "description": "x"}),
+            rl.Change("create", "security", {"color": "b60205", "description": "x"}),
             rl.Change(
-                "update", "priority:10-now", {"color": "d93f0b", "description": "y"}
+                "update", "priority:next", {"color": "d93f0b", "description": "y"}
             ),
             rl.Change("delete", "bug"),
         ]
@@ -94,14 +94,14 @@ class ApplyTest(unittest.TestCase):
         self.assertEqual(
             [
                 ("POST", "repos/baskingspot/stdx/labels"),
-                ("PATCH", "repos/baskingspot/stdx/labels/priority:10-now"),
+                ("PATCH", "repos/baskingspot/stdx/labels/priority:next"),
                 ("DELETE", "repos/baskingspot/stdx/labels/bug"),
             ],
             [(method, path) for method, path, _ in sent],
         )
         # GitHub refuses a create with no name, which is how this shipped broken once.
-        self.assertEqual("blocked", (sent[0][2] or {})["name"])
-        self.assertEqual("b4a7d6", (sent[0][2] or {})["color"])
+        self.assertEqual("security", (sent[0][2] or {})["name"])
+        self.assertEqual("b60205", (sent[0][2] or {})["color"])
         self.assertNotIn("name", sent[1][2] or {})
 
     def test_a_refusal_does_not_stop_the_rest(self) -> None:
