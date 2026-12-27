@@ -1,9 +1,11 @@
 """Tests for incubate.py: the names it accepts and the text it writes."""
 
 import hashlib
+import json
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 import incubate as inc
 
@@ -105,6 +107,27 @@ class UnchangedTest(unittest.TestCase):
         self.assertEqual(
             hashlib.sha256(text.encode()).hexdigest(),
             "0ae9142ff1063127c13d36d0dd7f93ce24fa72d4df499d4b269aa29bd3f9af98",
+        )
+
+
+class LatestReleaseTests(unittest.TestCase):
+    def test_newest_tag_orders_versions_numerically(self) -> None:
+        tags = [
+            {"name": "v0.9.0", "commit": {"sha": "a"}},
+            {"name": "v0.17.0", "commit": {"sha": "b"}},
+            {"name": "v0.10.0", "commit": {"sha": "c"}},
+        ]
+        self.assertEqual(inc.newest_tag(tags), ("v0.17.0", "b"))
+
+    def test_latest_release_reads_the_tags_endpoint(self) -> None:
+        tags = [
+            {"name": "v0.14.1", "commit": {"sha": "old"}},
+            {"name": "v0.17.0", "commit": {"sha": "new"}},
+        ]
+        with patch.object(inc, "run", return_value=json.dumps(tags)) as run:
+            self.assertEqual(inc.latest_release(), ("v0.17.0", "new"))
+        run.assert_called_once_with(
+            "gh", "api", "repos/baskingspot/gh-actions/tags?per_page=100"
         )
 
 

@@ -25,6 +25,7 @@ import subprocess
 import sys
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 
 ORG = "baskingspot"
 HOLDER = "baskingspot contributors"
@@ -283,14 +284,26 @@ def step(text: str) -> None:
     print(f"==> {text}", flush=True)
 
 
+def newest_tag(tags: list[dict[str, Any]]) -> tuple[str, str] | None:
+    """The highest vX.Y.Z tag and its commit SHA, or None if none match."""
+    best: tuple[tuple[int, int, int], str, str] | None = None
+    for tag in tags:
+        match = re.fullmatch(r"v(\d+)\.(\d+)\.(\d+)", str(tag.get("name") or ""))
+        sha = str((tag.get("commit") or {}).get("sha") or "")
+        if match is None or not sha:
+            continue
+        version = (int(match.group(1)), int(match.group(2)), int(match.group(3)))
+        if best is None or version > best[0]:
+            best = (version, str(tag["name"]), sha)
+    return None if best is None else (best[1], best[2])
+
+
 def latest_release() -> tuple[str, str]:
-    tag = json.loads(run("gh", "api", f"repos/{ORG}/gh-actions/releases/latest"))[
-        "tag_name"
-    ]
-    sha = run(
-        "gh", "api", f"repos/{ORG}/gh-actions/commits/{tag}", "--jq", ".sha"
-    ).strip()
-    return tag, sha
+    tags = json.loads(run("gh", "api", f"repos/{ORG}/gh-actions/tags?per_page=100"))
+    newest = newest_tag(tags)
+    if newest is None:
+        raise SystemExit(f"{ORG}/gh-actions has no vX.Y.Z tag")
+    return newest
 
 
 def write(directory: Path, rel: str, text: str) -> None:
