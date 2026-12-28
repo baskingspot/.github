@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Start a new Zig library in the org, ready to hack on.
 
-    incubate.py NAME DIR [--description TEXT] [--private] [--local]
+    incubate.py NAME DIR [--description TEXT] [--topic TOPIC ...] [--private] [--local]
 
 DIR is where the project goes. It must not exist or must be empty, and its
 last part must be NAME, because `zig init` names the package after the
@@ -32,6 +32,8 @@ HOLDER = "baskingspot contributors"
 TEMPLATE_FLAKE = f"github:{ORG}/nix"
 TEMPLATE_SINGLE = "zig-library"
 NAME_RE = re.compile(r"[a-z][a-z0-9_-]*")
+TOPIC_RE = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
+BASELINE_TOPICS = ("zig", "zig-lang", "zig-package")
 DEFAULT_DESCRIPTION = "An incubating Zig library."
 # Pinned with `zig fetch --save` in a Zig 0.17.1 shell. The dependency is lazy
 # so a consumer never fetches it.
@@ -98,6 +100,20 @@ def check_name(name: str, directory: Path) -> None:
         )
     if directory.exists() and any(directory.iterdir()):
         raise SystemExit(f"{directory} is not empty")
+
+
+def topics_for(extra: list[str]) -> list[str]:
+    """The baseline topics plus any specific ones, deduplicated in order."""
+    topics: list[str] = []
+    for topic in (*BASELINE_TOPICS, *extra):
+        cleaned = topic.strip()
+        if not TOPIC_RE.fullmatch(cleaned):
+            raise SystemExit(
+                f"{topic!r} is not a topic: use lowercase letters, digits, and hyphens"
+            )
+        if cleaned not in topics:
+            topics.append(cleaned)
+    return topics
 
 
 def render_license(year: int) -> str:
@@ -534,7 +550,13 @@ def scaffold(
     run("nix", "develop", "--command", "just", "ci", cwd=directory)
 
 
-def publish(name: str, directory: Path, description: str, private: bool) -> None:
+def publish(
+    name: str,
+    directory: Path,
+    description: str,
+    private: bool,
+    topics: list[str],
+) -> None:
     step("committing")
     run("git", "add", "-A", cwd=directory)
     run("git", "commit", "-q", "-m", "repo: a Zig library to hack on", cwd=directory)
@@ -548,10 +570,10 @@ def publish(name: str, directory: Path, description: str, private: bool) -> None
         "gh", "repo", "create", f"{ORG}/{name}", visibility,
         "--description", description, "--source", str(directory), "--remote", "origin",
     )  # fmt: skip
-    run(
-        "gh", "repo", "edit", f"{ORG}/{name}",
-        "--add-topic", "zig", "--add-topic", "zig-lang", "--add-topic", "zig-package",
-    )  # fmt: skip
+    edit = ["gh", "repo", "edit", f"{ORG}/{name}"]
+    for topic in topics:
+        edit += ["--add-topic", topic]
+    run(*edit)
     step("stage = incubating")
     run(
         "gh", "api", "-X", "PATCH", f"repos/{ORG}/{name}/properties/values",
@@ -572,6 +594,12 @@ def main() -> int:
     parser.add_argument("name")
     parser.add_argument("directory", type=Path, help="where the project goes")
     parser.add_argument("--description", default=DEFAULT_DESCRIPTION)
+    parser.add_argument(
+        "--topic",
+        action="append",
+        default=[],
+        help="a specific topic for the new repo, repeatable",
+    )
     parser.add_argument("--private", action="store_true", help="a private repo")
     parser.add_argument("--local", action="store_true", help="stop before GitHub")
     parser.add_argument(
@@ -586,14 +614,19 @@ def main() -> int:
     description = args.description.strip()
     if not description.endswith("."):
         raise SystemExit("the description is one sentence and ends with a period")
+    topics = topics_for(args.topic)
     tag, sha = latest_release()
     template = template_ref(args.template)
     scaffold(args.name, directory, description, tag, sha, template)
     if args.local:
         step(f"done, locally. {directory} has no commit and no remote.")
         return 0
-    publish(args.name, directory, description, args.private)
+    publish(args.name, directory, description, args.private, topics)
     print(f"\nhttps://github.com/{ORG}/{args.name}\n{directory}")
+    print(
+        f"Reminder: add {args.name} to baskingspot/.github's audit/topics.json "
+        f"with its topic set ({', '.join(topics)}). `just topics` flags it until then."
+    )
     print(
         "Next: `cd` in, `direnv allow`, and hack. It is incubating, so norm and the audit skip it."
     )

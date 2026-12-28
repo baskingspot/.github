@@ -1,0 +1,387 @@
+{
+  "note": "The full topic set every public repo carries. Every Zig repo has the baseline topics `zig` and `zig-lang`, plus `zig-package` when it is a package; specific topics name what the repo implements. A repo not listed here is a finding: add its entry when it is created. Do not edit topics by hand in the UI, because the next check will call it drift.",
+  "repos": {
+    ".github": [],
+    "age": [
+      "age",
+      "encryption",
+      "file-encryption",
+      "zig",
+      "zig-lang",
+      "zig-package"
+    ],
+    "aho-corasick": [
+      "aho-corasick",
+      "search",
+      "string-search",
+      "zig",
+      "zig-lang",
+      "zig-package"
+    ],
+    "arch": [
+      "cpu",
+      "cpuid",
+      "simd",
+      "zig",
+      "zig-lang",
+      "zig-package"
+    ],
+    "bencode": [
+      "bittorrent",
+      "serialization",
+      "zig",
+      "zig-lang",
+      "zig-package"
+    ],
+    "bs": [
+      "compiler",
+      "zig",
+      "zig-lang",
+      "zig-package"
+    ],
+    "cli": [
+      "argument-parser",
+      "cli",
+      "zig",
+      "zig-lang",
+      "zig-package"
+    ],
+    "compress": [
+      "brotli",
+      "compression",
+      "deflate",
+      "gzip",
+      "snappy",
+      "zig",
+      "zig-lang",
+      "zig-package",
+      "zlib",
+      "zstd"
+    ],
+    "crypto": [
+      "crypto",
+      "zig",
+      "zig-lang",
+      "zig-package"
+    ],
+    "dbus": [
+      "dbus",
+      "zig",
+      "zig-lang",
+      "zig-package"
+    ],
+    "docgen": [
+      "api-docs",
+      "documentation",
+      "zig",
+      "zig-lang",
+      "zig-package"
+    ],
+    "encoding": [
+      "charset",
+      "encoding",
+      "unicode",
+      "whatwg",
+      "zig",
+      "zig-lang",
+      "zig-package"
+    ],
+    "fastmem": [
+      "memcpy",
+      "memset",
+      "simd",
+      "zig",
+      "zig-lang",
+      "zig-package"
+    ],
+    "font": [
+      "opentype",
+      "zig",
+      "zig-lang",
+      "zig-package"
+    ],
+    "gh-actions": [
+      "ci",
+      "github-actions",
+      "nix",
+      "reusable-workflows"
+    ],
+    "grpc": [
+      "grpc",
+      "http2",
+      "protobuf",
+      "rpc",
+      "zig",
+      "zig-lang",
+      "zig-package"
+    ],
+    "homebrew-tap": [
+      "homebrew",
+      "homebrew-tap"
+    ],
+    "html": [
+      "html",
+      "html5",
+      "parser",
+      "whatwg",
+      "zig",
+      "zig-lang",
+      "zig-package"
+    ],
+    "http": [
+      "http",
+      "parsers",
+      "zig",
+      "zig-lang",
+      "zig-package"
+    ],
+    "ideas": [
+      "feedback",
+      "ideas"
+    ],
+    "image": [
+      "gif",
+      "jpeg",
+      "jpeg-xl",
+      "png",
+      "tiff",
+      "webp",
+      "zig",
+      "zig-lang",
+      "zig-package"
+    ],
+    "infra": [
+      "aws",
+      "benchmarking",
+      "ec2",
+      "nix",
+      "opentofu",
+      "terraform"
+    ],
+    "json5": [
+      "json",
+      "json5",
+      "zig",
+      "zig-lang",
+      "zig-package"
+    ],
+    "markdown": [
+      "commonmark",
+      "gfm",
+      "markdown",
+      "parser",
+      "zig",
+      "zig-lang",
+      "zig-package"
+    ],
+    "mermaid": [
+      "diagram",
+      "mermaid",
+      "svg",
+      "zig",
+      "zig-lang",
+      "zig-package"
+    ],
+    "metrics": [
+      "metrics",
+      "prometheus",
+      "zig",
+      "zig-lang",
+      "zig-package"
+    ],
+    "nix": [
+      "devshell",
+      "flake-parts",
+      "nix",
+      "zig"
+    ],
+    "pg": [
+      "postgresql",
+      "wire-protocol",
+      "zig",
+      "zig-lang",
+      "zig-package"
+    ],
+    "protobuf": [
+      "protobuf",
+      "protocol-buffers",
+      "serialization",
+      "zig",
+      "zig-lang",
+      "zig-package"
+    ],
+    "quic": [
+      "quic",
+      "zig",
+      "zig-lang",
+      "zig-package"
+    ],
+    "raster": [
+      "rasterizer",
+      "zig",
+      "zig-lang",
+      "zig-package"
+    ],
+    "scram": [
+      "authentication",
+      "sasl",
+      "scram",
+      "zig",
+      "zig-lang",
+      "zig-package"
+    ],
+    "shed": [
+      "build-tool",
+      "cache",
+      "cli",
+      "zig",
+      "zig-lang",
+      "zig-package"
+    ],
+    "sigv4": [
+      "aws",
+      "aws-sigv4",
+      "signature",
+      "signing",
+      "zig",
+      "zig-lang",
+      "zig-package"
+    ],
+    "site": [
+      "cloudflare-workers",
+      "opentofu"
+    ],
+    "skills": [
+      "agent-skills",
+      "zig",
+      "zig-lang"
+    ],
+    "stdx": [
+      "containers",
+      "data-structures",
+      "parsers",
+      "zig",
+      "zig-lang",
+      "zig-package"
+    ],
+    "svg": [
+      "svg",
+      "zig",
+      "zig-lang",
+      "zig-package"
+    ],
+    "testingx": [
+      "benchmarking",
+      "test-runner",
+      "testing",
+      "zig",
+      "zig-lang",
+      "zig-package"
+    ],
+    "text": [
+      "bidi",
+      "normalization",
+      "segmentation",
+      "text",
+      "unicode",
+      "zig",
+      "zig-lang",
+      "zig-package"
+    ],
+    "time": [
+      "calendar",
+      "date",
+      "rfc3339",
+      "rfc9557",
+      "time",
+      "timezone",
+      "zig",
+      "zig-lang",
+      "zig-package"
+    ],
+    "tls": [
+      "cryptography",
+      "network-security",
+      "sans-io",
+      "tls",
+      "tls13",
+      "zig",
+      "zig-lang",
+      "zig-package"
+    ],
+    "toml": [
+      "toml",
+      "zig",
+      "zig-lang",
+      "zig-package"
+    ],
+    "tracy": [
+      "profiler",
+      "tracy",
+      "zig",
+      "zig-lang",
+      "zig-package"
+    ],
+    "uring": [
+      "event-loop",
+      "io-uring",
+      "zig",
+      "zig-lang",
+      "zig-package"
+    ],
+    "utf": [
+      "base64",
+      "simd",
+      "unicode",
+      "zig",
+      "zig-lang",
+      "zig-package"
+    ],
+    "wasm": [
+      "interpreter",
+      "wasi",
+      "wasm",
+      "webassembly",
+      "zig",
+      "zig-lang",
+      "zig-package"
+    ],
+    "websocket": [
+      "parser",
+      "rfc6455",
+      "websocket",
+      "zig",
+      "zig-lang",
+      "zig-package"
+    ],
+    "xdg": [
+      "freedesktop",
+      "zig",
+      "zig-lang",
+      "zig-package"
+    ],
+    "xkb": [
+      "keyboard",
+      "zig",
+      "zig-lang",
+      "zig-package"
+    ],
+    "zig-docker": [
+      "docker",
+      "zig"
+    ],
+    "zigdoc": [
+      "cli",
+      "documentation",
+      "zig",
+      "zig-lang",
+      "zig-package"
+    ],
+    "ziglint": [
+      "linter",
+      "zig",
+      "zig-lang",
+      "zig-package"
+    ]
+  }
+}

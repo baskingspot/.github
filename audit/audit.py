@@ -35,6 +35,7 @@ from typing import Any
 import release_tags
 import repo_labels
 import repo_settings
+import repo_topics
 
 ORG = "baskingspot"
 PALETTE = {"#16191d", "#f4f1ec", "#d4412b", "#58616c"}
@@ -243,18 +244,20 @@ def missing_topics(*, zig: bool, package: bool, topics: list[str]) -> list[str]:
 
 
 def check_topics(repo: Repo, topics: list[str]) -> None:
-    """Every repo has topics, and a Zig repo has the org's baseline."""
+    """Every repo's topics match topics.json, which carries the Zig baseline."""
     if not topics and repo.name != META_REPO:
         repo.add("error", "topics", "no topics")
-        return
-    missing = missing_topics(
-        zig=(repo.path / "build.zig").is_file(),
-        package=(repo.path / "build.zig.zon").is_file(),
-        topics=topics,
-    )
-    if missing:
-        named = ", ".join(f"`{topic}`" for topic in missing)
-        repo.add("error", "topics", f"missing the topic {named}")
+    else:
+        missing = missing_topics(
+            zig=(repo.path / "build.zig").is_file(),
+            package=(repo.path / "build.zig.zon").is_file(),
+            topics=topics,
+        )
+        if missing:
+            named = ", ".join(f"`{topic}`" for topic in missing)
+            repo.add("error", "topics", f"missing the topic {named}")
+    for message in repo_topics.findings(repo.name, topics):
+        repo.add("error", "topics", message)
 
 
 def release_findings(

@@ -37,6 +37,69 @@ class NameTest(unittest.TestCase):
                 inc.check_name("mylib", target)
 
 
+class TopicsTest(unittest.TestCase):
+    def test_baseline_topics_are_always_added(self) -> None:
+        self.assertEqual(["zig", "zig-lang", "zig-package"], inc.topics_for([]))
+
+    def test_specific_topics_are_added_and_deduplicated(self) -> None:
+        self.assertEqual(
+            ["zig", "zig-lang", "zig-package", "wasm", "wasi"],
+            inc.topics_for(["wasm", "zig", "wasi"]),
+        )
+
+    def test_a_bad_topic_is_refused(self) -> None:
+        for bad in ("WASM", "wasm stuff", "-wasm", ""):
+            with self.assertRaises(SystemExit, msg=bad):
+                inc.topics_for([bad])
+
+
+class PublishTest(unittest.TestCase):
+    def test_publish_adds_the_baseline_and_specific_topics(self) -> None:
+        calls: list[tuple[str, ...]] = []
+
+        def fake_run(
+            *args: str, cwd: Path | None = None, stdin: str | None = None
+        ) -> str:
+            calls.append(args)
+            if args[:3] == ("git", "cat-file", "commit"):
+                return "gpgsig"
+            return ""
+
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            patch.object(inc, "step"),
+            patch.object(inc, "run", side_effect=fake_run),
+        ):
+            inc.publish(
+                "mylib",
+                Path(tmp),
+                "Does a thing.",
+                False,
+                inc.topics_for(["wasm", "wasi"]),
+            )
+        edits = [args for args in calls if args[:3] == ("gh", "repo", "edit")]
+        self.assertEqual(1, len(edits))
+        self.assertEqual(
+            (
+                "gh",
+                "repo",
+                "edit",
+                "baskingspot/mylib",
+                "--add-topic",
+                "zig",
+                "--add-topic",
+                "zig-lang",
+                "--add-topic",
+                "zig-package",
+                "--add-topic",
+                "wasm",
+                "--add-topic",
+                "wasi",
+            ),
+            edits[0],
+        )
+
+
 class TextTest(unittest.TestCase):
     def test_the_license_names_the_contributors_not_a_person(self) -> None:
         text = inc.render_license(2026)

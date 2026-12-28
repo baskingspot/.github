@@ -1,12 +1,14 @@
 name: labels
 
-# Labels are not files, so the maintenance job in gh-actions cannot carry
-# them: that job updates a repo's files, runs `just ci`, and pushes one
-# signed commit. A label is an API call, and it never needs a commit.
+# Labels and topics are not files, so the maintenance job in gh-actions
+# cannot carry them: that job updates a repo's files, runs `just ci`, and
+# pushes one signed commit. A label or topic is an API call, and it never
+# needs a commit.
 #
-# This is the drift nag instead. Weekly and read-only: it runs the same check
-# as `just labels` and fails the run when a repo differs from
-# audit/labels.json. The fix is one command, `just labels --apply`.
+# This is the drift nag instead. Weekly and read-only: it runs the same checks
+# as `just labels` and `just topics` and fails the run when a repo differs
+# from audit/labels.json or audit/topics.json. The fixes are one command each:
+# `just labels --apply` and `just topics --apply`.
 on:
   workflow_dispatch:
   schedule:
@@ -28,5 +30,9 @@ jobs:
           fetch-depth: 1
       - name: Compare every repo's labels against audit/labels.json
         run: python3 audit/repo_labels.py
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - name: Compare every public repo's topics against audit/topics.json
+        run: python3 audit/repo_topics.py
         env:
           GH_TOKEN: ${{ github.token }}

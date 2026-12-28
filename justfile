@@ -35,7 +35,7 @@ fmt:
 [doc("Run the tests for the audit and the settings tool, which need no network")]
 [group("test")]
 test:
-    cd audit && python3 -m unittest -v test_repo_settings test_repo_labels test_audit test_release_status
+    cd audit && python3 -m unittest -v test_repo_settings test_repo_labels test_repo_topics test_audit test_release_status
     cd scaffold && python3 -m unittest -v test_incubate
     cd scripts && python3 -m unittest -v test_update_deps test_worktree_sweep test_zig_graph
 
@@ -43,7 +43,7 @@ test:
 [group("ci")]
 ci: test lint
 
-[doc("Start a new Zig library: a repo in DIR from the zig-library template with a license, README, AGENTS.md, justfile, and CI, created as baskingspot/NAME, marked incubating, with the org's settings applied. DIR is required and must end in NAME. DESCRIPTION is one sentence ending in a period. Add --private, or --local to stop before GitHub")]
+[doc("Start a new Zig library: a repo in DIR from the zig-library template with a license, README, AGENTS.md, justfile, and CI, created as baskingspot/NAME, marked incubating, with the org's settings applied. DIR is required and must end in NAME. DESCRIPTION is one sentence ending in a period. Add --topic TOPIC (repeatable), --private, or --local to stop before GitHub")]
 [group("new")]
 [no-cd]
 incubate NAME DIR DESCRIPTION="An incubating Zig library." *FLAGS:
@@ -60,6 +60,12 @@ settings *ARGS:
 [no-cd]
 labels *ARGS:
     {{ brand }} python3 {{ justfile_directory() }}/audit/repo_labels.py {{ ARGS }}
+
+[doc("Check every public repo's topics against audit/topics.json, the one list of them. Add --apply to add and remove what differs, or --repo NAME for one repo. Needs gh. Exit 1 on drift")]
+[group("audit")]
+[no-cd]
+topics *ARGS:
+    {{ brand }} python3 {{ justfile_directory() }}/audit/repo_topics.py {{ ARGS }}
 
 [doc("Prepare a release in the current repo: stamp the changelog, set the version, point the install line at the tag. Review, commit, push, then dispatch the repo's release.yml")]
 [group("audit")]

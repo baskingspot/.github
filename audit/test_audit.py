@@ -132,6 +132,24 @@ class TopicTests(unittest.TestCase):
             audit.missing_topics(zig=False, package=False, topics=["nix"]), []
         )
 
+    def test_audit_reports_drift_from_topics_json(self) -> None:
+        repo = audit.Repo("markdown", {}, Path("/nonexistent"))
+        audit.check_topics(repo, ["zig", "zig-lang", "zig-package"])
+        errors = [
+            f for f in repo.findings if f.check == "topics" and f.level == "error"
+        ]
+        self.assertEqual(1, len(errors))
+        self.assertIn("commonmark", errors[0].message)
+
+    def test_audit_reports_a_repo_missing_from_topics_json(self) -> None:
+        repo = audit.Repo("brand-new", {}, Path("/nonexistent"))
+        audit.check_topics(repo, ["zig"])
+        errors = [
+            f for f in repo.findings if f.check == "topics" and f.level == "error"
+        ]
+        self.assertEqual(1, len(errors))
+        self.assertIn("not in audit/topics.json", errors[0].message)
+
 
 class LicenseTests(unittest.TestCase):
     def test_mit_and_apache_texts_match_their_spdx_id(self) -> None:
