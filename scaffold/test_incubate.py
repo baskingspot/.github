@@ -106,7 +106,7 @@ class UnchangedTest(unittest.TestCase):
         text = inc.render_agents("mylib", "Does a thing.")
         self.assertEqual(
             hashlib.sha256(text.encode()).hexdigest(),
-            "0ae9142ff1063127c13d36d0dd7f93ce24fa72d4df499d4b269aa29bd3f9af98",
+            "70db91027f38298040df0724e0c5b46392d3aa41348003aabc492c975df90706",
         )
 
 
@@ -153,12 +153,17 @@ class ZigInitTest(unittest.TestCase):
         "    // Try command `zig build test --fuzz -Doptimize=ReleaseFast` to see if "
         "it manages to fail this test case!\n"
     )
+    ZON = (
+        "    // `zig build --fetch` can be used to fetch all dependencies of a "
+        "package, recursively.\n"
+    )
 
     def make_tree(self, root: Path) -> None:
         (root / "src").mkdir(parents=True)
         (root / "src" / "root.zig").write_text(self.ROOT_ZIG)
         (root / "src" / "main.zig").write_text(self.MAIN_ZIG)
         (root / "build.zig").write_text("pub fn build(b: *std.Build) void {}\n")
+        (root / "build.zig.zon").write_text(self.ZON)
 
     def test_the_doc_comment_is_separated_from_the_import_block(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -201,6 +206,15 @@ class ZigInitTest(unittest.TestCase):
             before = (root / "build.zig").read_text()
             inc.patch_zig_init(root)
             self.assertEqual((root / "build.zig").read_text(), before)
+
+    def test_the_fetch_comment_names_the_all_mode(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self.make_tree(root)
+            inc.patch_zig_init(root)
+            text = (root / "build.zig.zon").read_text()
+            self.assertIn("`zig build --fetch=all`", text)
+            self.assertNotIn("`zig build --fetch`", text)
 
     def test_a_tree_zig_did_not_write_is_refused(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
