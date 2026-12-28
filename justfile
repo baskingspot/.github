@@ -67,7 +67,7 @@ labels *ARGS:
 release-prep VERSION:
     python3 {{ justfile_directory() }}/scripts/release-prep.py {{ VERSION }}
 
-[doc("Align the org's Zig dependency pins across the checkouts in ~/code/baskingspot. Pass --dry-run, --dep, --ref, --commit, --push, or --check for the read-only split graph report")]
+[doc("Preview the org's Zig dependency pins and updates across ~/code/baskingspot. Pass --repo NAME or --dep NAME with --apply to edit files, --dep NAME --ref REF to promote one dependency, or --check for the read-only split graph report. No commit or push; a dirty target is refused")]
 [group("audit")]
 [no-cd]
 bump-deps *ARGS:
