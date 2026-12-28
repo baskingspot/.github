@@ -33,6 +33,10 @@ TEMPLATE_FLAKE = f"github:{ORG}/nix"
 TEMPLATE_SINGLE = "zig-library"
 NAME_RE = re.compile(r"[a-z][a-z0-9_-]*")
 DEFAULT_DESCRIPTION = "An incubating Zig library."
+# Pinned with `zig fetch --save` in a Zig 0.17.1 shell. The dependency is lazy
+# so a consumer never fetches it.
+TESTINGX_URL = "https://baskingspot.dev/testingx/v0.7.0.tar.gz"
+TESTINGX_HASH = "testingx-0.7.0-ib95-4v2AwAmagq2tdbOY0n26AVoHg3I8o-B04Dgstum"
 AUDIT_DIR = Path(__file__).resolve().parent.parent / "audit"
 
 MIT = """MIT License
@@ -136,6 +140,7 @@ Working notes for AI coding agents in baskingspot/{name}.
 - Gate commands on their exit codes, and claim only what you ran.
 - Format with `ziglint fmt` and lint with `ziglint`. `just fmt` and `just lint` run both.
 - A dependency a user does not need is lazy. Call `b.dependencyLazy`, and put every use that needs a value inside `if (dep) |d| {{ ... }}`. The first configure pass returns null, and the build runner fetches the package after it. An unwrap outside that block panics, and it reads as a broken build script. A warm `zig-pkg` hides this, so check with `rm -rf zig-pkg .zig-cache && zig build test`.
+- A change to a hot path brings its benchmark rows. Run `just bench --count=5 --filter=NAME` before and after, and put both in the commit's report. New code that runs once per line, per byte, or per event gets a row in the `*_bench.zig` file beside it, registered in `src/bench.zig`. `just bench-smoke` runs every row in CI and measures nothing.
 - This repo's GitHub settings come from `baskingspot/.github`, with `just settings`. Do not change them by hand.
 - To graduate the project, follow the `baskingspot-new-repo` skill: logos, a real README, and the audit passing.
 
@@ -191,9 +196,43 @@ fmt:
     oxfmt README.md AGENTS.md .github
     just --fmt
 
+[doc("Run benchmarks (fast by default); args pass to the binary: just bench --benchtime=250ms --filter=Placeholder")]
+[group("bench")]
+bench *ARGS:
+    zig build bench -- {{{{ ARGS }}}}
+
+[doc("Run every benchmark once: proves the suite builds and runs, without measuring")]
+[group("bench")]
+bench-smoke:
+    zig build bench -- --benchtime=8x --count=1 --no-env
+
 [doc("Everything CI runs")]
 [group("ci")]
-ci: test lint
+ci: test bench-smoke lint
+"""
+
+
+def render_bench(name: str) -> str:
+    module = name.replace("-", "_")
+    return f"""//! Placeholder benchmark suite. Replace these rows with benchmarks for this
+//! package's hot paths, one `*_bench.zig` file per area. `just bench-smoke`
+//! runs every row in CI so the suite cannot rot.
+
+const testingx = @import("testingx");
+
+const {module} = @import("{module}");
+
+pub fn benchmarkMain(b: *testingx.B) !void {{
+    try b.add("Placeholder/Add", benchmarkAdd);
+}}
+
+fn benchmarkAdd(b: *testingx.B) !void {{
+    var sum: i32 = 0;
+    defer b.keepAlive(sum);
+    while (try b.loop()) {{
+        sum +%= {module}.add(b.blackBox(@as(i32, 1)), 2);
+    }}
+}}
 """
 
 
@@ -330,8 +369,9 @@ def template_ref(override: str | None) -> str:
     return f"{TEMPLATE_FLAKE}#{TEMPLATE_SINGLE}"
 
 
-def patch_zig_init(directory: Path) -> None:
+def patch_zig_init(directory: Path, name: str | None = None) -> None:
     """Fix what `zig init` writes that a baskingspot repo does not ship."""
+    package = (name or directory.name).replace("-", "_")
     # ziglint Z039: the file doc comment heads the import block, with one
     # blank line between them.
     replace_once(
@@ -362,6 +402,96 @@ def patch_zig_init(directory: Path) -> None:
         "package, recursively.\n",
         "    // `zig build --fetch=all` can be used to fetch all dependencies of "
         "a package, recursively.\n",
+    )
+    replace_once(
+        directory / "build.zig.zon",
+        "    .dependencies = .{\n",
+        "    .dependencies = .{\n"
+        "        // The test runner and bench engine. Lazy: only the root build\n"
+        "        // uses it, and build.zig returns before this is fetched for a\n"
+        "        // consumer.\n"
+        "        .testingx = .{\n"
+        f'            .url = "{TESTINGX_URL}",\n'
+        f'            .hash = "{TESTINGX_HASH}",\n'
+        "            .lazy = true,\n"
+        "        },\n",
+    )
+    # testingx provides the test runner and the bench engine. Everything below
+    # the module definition is developer-only, so a consumer never fetches it.
+    replace_once(
+        directory / "build.zig",
+        "pub fn build(b: *std.Build) void {\n",
+        "pub fn build(b: *std.Build) !void {\n",
+    )
+    replace_once(
+        directory / "build.zig",
+        "    // Here we define an executable. An executable needs to have a root module\n",
+        "    // Everything below is developer-only. Returning early for a consumer\n"
+        "    // keeps testingx out of its fetch graph.\n"
+        "    if (b.pkg_hash.len != 0) return;\n"
+        "\n"
+        "    // testingx provides the test runner and the bench engine. It is lazy\n"
+        "    // because only the root build uses it; a consumer never fetches it. On\n"
+        "    // the first configure pass it is not fetched yet, `dependencyLazy`\n"
+        "    // returns null, and the build runner fetches it and reruns this script.\n"
+        '    const testingx_dep = b.dependencyLazy("testingx", .{ .target = target })'
+        " catch null;\n"
+        "    const test_runner: ?std.Build.Step.Compile.TestRunner = if (testingx_dep) |dep|\n"
+        '        .{ .path = dep.path("src/runner.zig"), .mode = .simple }\n'
+        "    else\n"
+        "        null;\n"
+        "\n"
+        "    // Here we define an executable. An executable needs to have a root module\n",
+    )
+    replace_once(
+        directory / "build.zig",
+        "    const mod_tests = b.addTest(.{\n        .root_module = mod,\n    });\n",
+        "    const mod_tests = b.addTest(.{\n"
+        "        .root_module = mod,\n"
+        "        .test_runner = test_runner,\n"
+        "    });\n",
+    )
+    replace_once(
+        directory / "build.zig",
+        "    const exe_tests = b.addTest(.{\n"
+        "        .root_module = exe.root_module,\n"
+        "    });\n",
+        "    const exe_tests = b.addTest(.{\n"
+        "        .root_module = exe.root_module,\n"
+        "        .test_runner = test_runner,\n"
+        "    });\n",
+    )
+    bench_block = """
+    // The benchmark suite. testingx builds it fast; the library gets its own
+    // `.fast` module so rows never measure Debug code. Replace the placeholder
+    // row in src/bench.zig with this package's hot paths.
+    if (b.lazyImport(@This(), "testingx")) |testingx| {
+        const dep = testingx_dep orelse unreachable;
+        const bench_mod = b.createModule(.{
+            .root_source_file = b.path("src/root.zig"),
+            .target = target,
+            .optimize = .fast,
+        });
+        const run_bench = testingx.addBench(b, .{
+            .module = dep.module("testingx"),
+            .root_source_file = b.path("src/bench.zig"),
+            .imports = &.{.{ .name = "__PKG__", .module = bench_mod }},
+            .target = target,
+        });
+        run_bench.addPassthruArgs();
+        const bench_step = b.step("bench", "Run benchmarks (fast by default)");
+        bench_step.dependOn(&run_bench.step);
+    }
+""".replace("__PKG__", package)
+    replace_once(
+        directory / "build.zig",
+        '    const test_step = b.step("test", "Run tests");\n'
+        "    test_step.dependOn(&run_mod_tests.step);\n"
+        "    test_step.dependOn(&run_exe_tests.step);\n",
+        '    const test_step = b.step("test", "Run tests");\n'
+        "    test_step.dependOn(&run_mod_tests.step);\n"
+        "    test_step.dependOn(&run_exe_tests.step);\n"
+        f"{bench_block}",
     )
 
 
@@ -395,7 +525,8 @@ def scaffold(
     run("git", "add", "-f", "-N", ".envrc", cwd=directory)
     step("zig init")
     run("nix", "develop", "--command", "zig", "init", cwd=directory)
-    patch_zig_init(directory)
+    patch_zig_init(directory, name)
+    write(directory, "src/bench.zig", render_bench(name))
     run("git", "add", "-N", ".", cwd=directory)
     step("just fmt, then just ci")
     run("nix", "develop", "--command", "just", "fmt", cwd=directory)

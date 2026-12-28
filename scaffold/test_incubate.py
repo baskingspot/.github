@@ -52,11 +52,23 @@ class TextTest(unittest.TestCase):
     def test_the_justfile_follows_the_house_style(self) -> None:
         text = inc.render_justfile("mylib", "Does a thing.")
         self.assertIn("[private]\ndefault:", text)
-        self.assertIn("ci: test lint", text)
-        for recipe in ("test", "lint", "fmt", "ci"):
+        self.assertIn("ci: test bench-smoke lint", text)
+        self.assertIn("zig build bench -- {{ ARGS }}", text)
+        self.assertIn("zig build bench -- --benchtime=8x --count=1 --no-env", text)
+        self.assertEqual(text.count('[group("bench")]'), 2)
+        for recipe in ("test", "bench", "bench-smoke", "lint", "fmt", "ci"):
             self.assertRegex(
                 text, rf'\[doc\("[^"]+"\)\]\n\[group\("[a-z]+"\)\]\n{recipe}'
             )
+
+    def test_the_bench_placeholder_is_honest_and_registers_a_row(self) -> None:
+        text = inc.render_bench("my-lib")
+        self.assertIn("Placeholder benchmark suite", text)
+        self.assertIn("Replace these rows", text)
+        self.assertIn("pub fn benchmarkMain(b: *testingx.B) !void {", text)
+        self.assertIn('try b.add("Placeholder/Add", benchmarkAdd);', text)
+        self.assertIn('const my_lib = @import("my_lib");', text)
+        self.assertIn("my_lib.add(", text)
 
     def test_the_ziglint_config_keeps_the_house_line_length(self) -> None:
         # A path that does not exist is a ziglint error, so the list holds only
@@ -82,6 +94,7 @@ class TextTest(unittest.TestCase):
         text = inc.render_agents("mylib", "Does a thing.")
         self.assertIn("baskingspot/mylib", text)
         self.assertIn("just settings", text)
+        self.assertIn("A change to a hot path brings its benchmark rows.", text)
 
 
 class UnchangedTest(unittest.TestCase):
@@ -97,7 +110,7 @@ class UnchangedTest(unittest.TestCase):
         text = inc.render_justfile("mylib", "Does a thing.")
         self.assertEqual(
             hashlib.sha256(text.encode()).hexdigest(),
-            "c790bb583c4e60e640c17725d8d67d6d015a3a770b3136aac927780ca2ac7127",
+            "3047a516de27cef9e7bcc6dfec35b2a77e1ee2a052cd128b74cb7a3dfcb341c2",
         )
         self.assertNotIn("check: test", text)
         self.assertIn("\n    ziglint\n", text)
@@ -106,7 +119,7 @@ class UnchangedTest(unittest.TestCase):
         text = inc.render_agents("mylib", "Does a thing.")
         self.assertEqual(
             hashlib.sha256(text.encode()).hexdigest(),
-            "70db91027f38298040df0724e0c5b46392d3aa41348003aabc492c975df90706",
+            "1e03b5b926bac732a54e1079c84e641327c03e5be4ffb4ecd23e684e747ff8e2",
         )
 
 
@@ -156,20 +169,58 @@ class ZigInitTest(unittest.TestCase):
     ZON = (
         "    // `zig build --fetch` can be used to fetch all dependencies of a "
         "package, recursively.\n"
+        "    .dependencies = .{\n"
+        "        // See `zig fetch --save <url>` for a command-line interface for "
+        "adding dependencies.\n"
+        "    },\n"
     )
+    BUILD_ZIG = """const std = @import("std");
+
+pub fn build(b: *std.Build) void {
+    const target = b.standardTargetOptions(.{});
+    const optimize = b.standardOptimizeOption(.{});
+
+    const mod = b.addModule("mylib", .{
+        .root_source_file = b.path("src/root.zig"),
+        .target = target,
+    });
+
+    // Here we define an executable. An executable needs to have a root module
+    // which needs to expose a `main` function.
+    const exe = b.addExecutable(.{
+        .name = "mylib",
+    });
+
+    const mod_tests = b.addTest(.{
+        .root_module = mod,
+    });
+
+    const run_mod_tests = b.addRunArtifact(mod_tests);
+
+    const exe_tests = b.addTest(.{
+        .root_module = exe.root_module,
+    });
+
+    const run_exe_tests = b.addRunArtifact(exe_tests);
+
+    const test_step = b.step("test", "Run tests");
+    test_step.dependOn(&run_mod_tests.step);
+    test_step.dependOn(&run_exe_tests.step);
+}
+"""
 
     def make_tree(self, root: Path) -> None:
         (root / "src").mkdir(parents=True)
         (root / "src" / "root.zig").write_text(self.ROOT_ZIG)
         (root / "src" / "main.zig").write_text(self.MAIN_ZIG)
-        (root / "build.zig").write_text("pub fn build(b: *std.Build) void {}\n")
+        (root / "build.zig").write_text(self.BUILD_ZIG)
         (root / "build.zig.zon").write_text(self.ZON)
 
     def test_the_doc_comment_is_separated_from_the_import_block(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             self.make_tree(root)
-            inc.patch_zig_init(root)
+            inc.patch_zig_init(root, "mylib")
             lines = (root / "src" / "root.zig").read_text().splitlines()
             self.assertEqual(
                 lines[0],
@@ -182,7 +233,7 @@ class ZigInitTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             self.make_tree(root)
-            inc.patch_zig_init(root)
+            inc.patch_zig_init(root, "mylib")
             text = (root / "src" / "root.zig").read_text()
             self.assertIn("writer.writeAll(", text)
             self.assertNotIn("writer.print(", text)
@@ -191,7 +242,7 @@ class ZigInitTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             self.make_tree(root)
-            inc.patch_zig_init(root)
+            inc.patch_zig_init(root, "mylib")
             text = (root / "src" / "main.zig").read_text()
             self.assertIn("-Doptimize=fast", text)
             self.assertNotIn("ReleaseFast", text)
@@ -199,19 +250,46 @@ class ZigInitTest(unittest.TestCase):
             self.assertEqual(len(lines), 2)
             self.assertLessEqual(max(len(line.encode()) for line in lines), 100)
 
-    def test_the_build_zig_is_left_alone(self) -> None:
+    def test_the_build_zig_wires_the_runner_and_the_bench(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             self.make_tree(root)
-            before = (root / "build.zig").read_text()
-            inc.patch_zig_init(root)
-            self.assertEqual((root / "build.zig").read_text(), before)
+            inc.patch_zig_init(root, "mylib")
+            text = (root / "build.zig").read_text()
+            self.assertIn("pub fn build(b: *std.Build) !void {", text)
+            self.assertIn("if (b.pkg_hash.len != 0) return;", text)
+            self.assertIn('b.dependencyLazy("testingx"', text)
+            self.assertIn(".mode = .simple", text)
+            self.assertEqual(text.count(".test_runner = test_runner,"), 2)
+            self.assertIn("testingx.addBench(b, .{", text)
+            self.assertIn(".optimize = .fast,", text)
+            self.assertIn('.root_source_file = b.path("src/bench.zig"),', text)
+            self.assertIn('.{ .name = "mylib", .module = bench_mod }', text)
+            self.assertIn("run_bench.addPassthruArgs();", text)
+            self.assertLess(
+                text.index("if (b.pkg_hash.len != 0) return;"),
+                text.index("b.addExecutable"),
+            )
+
+    def test_testingx_is_a_lazy_dependency(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self.make_tree(root)
+            inc.patch_zig_init(root, "mylib")
+            text = (root / "build.zig.zon").read_text()
+            self.assertIn(f'.url = "{inc.TESTINGX_URL}",', text)
+            self.assertIn(f'.hash = "{inc.TESTINGX_HASH}",', text)
+            self.assertIn(".lazy = true,", text)
+            self.assertTrue(
+                inc.TESTINGX_URL.startswith("https://baskingspot.dev/testingx/v")
+            )
+            self.assertTrue(inc.TESTINGX_URL.endswith(".tar.gz"))
 
     def test_the_fetch_comment_names_the_all_mode(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             self.make_tree(root)
-            inc.patch_zig_init(root)
+            inc.patch_zig_init(root, "mylib")
             text = (root / "build.zig.zon").read_text()
             self.assertIn("`zig build --fetch=all`", text)
             self.assertNotIn("`zig build --fetch`", text)
