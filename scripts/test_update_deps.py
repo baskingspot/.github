@@ -227,6 +227,7 @@ def run_update(
     mapping: dict[str, dict[str, str]],
     pkg_dir: Path,
     zon2nix: Any = None,
+    nix_hash: Any = None,
 ) -> tuple[int, str, str]:
     out = io.StringIO()
     err = io.StringIO()
@@ -238,6 +239,7 @@ def run_update(
                 args,
                 remotes_fn=fake_remotes(tags),
                 run_zon2nix_fn=zon2nix,
+                run_nix_hash_fn=nix_hash,
                 pkg_dir=pkg_dir,
             )
     finally:
@@ -751,6 +753,164 @@ class ApplyTests(unittest.TestCase):
         self.assertEqual(manifest, (repo / "build.zig.zon").read_text())
         self.assertEqual("# old\n", (repo / "build.zig.zon.nix").read_text())
 
+    def package_nix(self, hash_value: str = "sha256-OLD=") -> str:
+        return (
+            "{\n"
+            "  lib,\n"
+            "  zigPackages,\n"
+            "}:\n"
+            "let\n"
+            '  other = "sha256-OTHER=";\n'
+            "  packageSet = zigPackages {\n"
+            "    zig = zig_0_17;\n"
+            "    src = lib.fileset.toSource {\n"
+            "      root = ../.;\n"
+            "      fileset = lib.fileset.unions [\n"
+            "        ../build.zig\n"
+            "        ../build.zig.zon\n"
+            "      ];\n"
+            "    };\n"
+            f'    hash = "{hash_value}";\n'
+            "  };\n"
+            "in\n"
+            "packageSet\n"
+        )
+
+    def test_nix_hash_is_regenerated_and_included(self):
+        manifest = manifest_text(
+            deps=dep_block(
+                "stdx",
+                "https://baskingspot.dev/stdx/v0.1.0.tar.gz",
+                "stdx-0.1.0-OLD",
+            )
+        )
+        old_package = self.package_nix()
+        repo = init_repo(
+            self.root,
+            "demo",
+            manifest,
+            extra={
+                "nix/package.nix": old_package,
+                "justfile": "nix-hash:\n    true\n",
+            },
+        )
+        write_package(
+            self.pkg_dir,
+            "stdx-0.1.0-OLD",
+            package_manifest("stdx", "0.1.0", "0x1"),
+        )
+        mapping = {
+            "https://baskingspot.dev/stdx/v0.2.0.tar.gz": {
+                "hash": "stdx-0.2.0-NEW",
+                "manifest": package_manifest("stdx", "0.2.0", "0x1"),
+            }
+        }
+        calls = []
+
+        def fake_nix_hash(temp_repo: Path, source_repo: Path) -> str:
+            calls.append(temp_repo)
+            self.assertIn("stdx/v0.2.0", (temp_repo / "build.zig.zon").read_text())
+            return "sha256-NEWHASH="
+
+        code, _out, err = run_update(
+            make_args(self.root, repo=["demo"], apply=True, zig=str(self.zig)),
+            tags={"stdx": {"v0.2.0": "2" * 40}},
+            mapping=mapping,
+            pkg_dir=self.pkg_dir,
+            nix_hash=fake_nix_hash,
+        )
+        self.assertEqual(0, code, err)
+        self.assertEqual(2, len(calls))
+        package = (repo / "nix/package.nix").read_text()
+        self.assertIn('hash = "sha256-NEWHASH=";', package)
+        self.assertIn('other = "sha256-OTHER=";', package)
+
+    def test_nix_hash_drift_is_an_error_and_writes_nothing(self):
+        manifest = manifest_text(
+            deps=dep_block(
+                "stdx",
+                "https://baskingspot.dev/stdx/v0.1.0.tar.gz",
+                "stdx-0.1.0-OLD",
+            )
+        )
+        old_package = self.package_nix()
+        repo = init_repo(
+            self.root,
+            "demo",
+            manifest,
+            extra={"nix/package.nix": old_package},
+        )
+        write_package(
+            self.pkg_dir,
+            "stdx-0.1.0-OLD",
+            package_manifest("stdx", "0.1.0", "0x1"),
+        )
+        mapping = {
+            "https://baskingspot.dev/stdx/v0.2.0.tar.gz": {
+                "hash": "stdx-0.2.0-NEW",
+                "manifest": package_manifest("stdx", "0.2.0", "0x1"),
+            }
+        }
+        counter = {"n": 0}
+
+        def drifting(temp_repo: Path, source_repo: Path) -> str:
+            counter["n"] += 1
+            return f"sha256-RUN{counter['n']}="
+
+        code, _out, err = run_update(
+            make_args(self.root, repo=["demo"], apply=True, zig=str(self.zig)),
+            tags={"stdx": {"v0.2.0": "2" * 40}},
+            mapping=mapping,
+            pkg_dir=self.pkg_dir,
+            nix_hash=drifting,
+        )
+        self.assertEqual(1, code)
+        self.assertIn("did not settle", err)
+        self.assertEqual(manifest, (repo / "build.zig.zon").read_text())
+        self.assertEqual(old_package, (repo / "nix/package.nix").read_text())
+
+    def test_nix_hash_failure_is_an_error_and_writes_nothing(self):
+        manifest = manifest_text(
+            deps=dep_block(
+                "stdx",
+                "https://baskingspot.dev/stdx/v0.1.0.tar.gz",
+                "stdx-0.1.0-OLD",
+            )
+        )
+        old_package = self.package_nix()
+        repo = init_repo(
+            self.root,
+            "demo",
+            manifest,
+            extra={"nix/package.nix": old_package},
+        )
+        write_package(
+            self.pkg_dir,
+            "stdx-0.1.0-OLD",
+            package_manifest("stdx", "0.1.0", "0x1"),
+        )
+        mapping = {
+            "https://baskingspot.dev/stdx/v0.2.0.tar.gz": {
+                "hash": "stdx-0.2.0-NEW",
+                "manifest": package_manifest("stdx", "0.2.0", "0x1"),
+            }
+        }
+
+        def broken(temp_repo: Path, source_repo: Path) -> str:
+            raise update_deps.UpdateError("just nix-hash failed")
+
+        code, _out, err = run_update(
+            make_args(self.root, repo=["demo"], apply=True, zig=str(self.zig)),
+            tags={"stdx": {"v0.2.0": "2" * 40}},
+            mapping=mapping,
+            pkg_dir=self.pkg_dir,
+            nix_hash=broken,
+        )
+        self.assertEqual(1, code)
+        self.assertIn("just nix-hash failed", err)
+        self.assertEqual(manifest, (repo / "build.zig.zon").read_text())
+        self.assertEqual(old_package, (repo / "nix/package.nix").read_text())
+
 
 class CliTests(unittest.TestCase):
     SCRIPT = Path(__file__).with_name("update-deps.py")
@@ -773,6 +933,16 @@ class CliTests(unittest.TestCase):
         result = self.run_cli("--ref", "v0.2.0")
         self.assertNotEqual(0, result.returncode)
         self.assertIn("--ref requires a named dependency", result.stderr)
+
+    def test_flag_validation_runs_before_the_root_check(self):
+        with tempfile.TemporaryDirectory() as temp:
+            missing = Path(temp) / "missing"
+            result = self.run_cli("--root", str(missing), "--commit")
+            self.assertNotEqual(0, result.returncode)
+            self.assertIn("--commit and --push were removed", result.stderr)
+            result = self.run_cli("--root", str(missing))
+            self.assertNotEqual(0, result.returncode)
+            self.assertIn("is not a directory", result.stderr)
 
     def test_apply_refuses_a_dirty_target_without_network(self):
         with tempfile.TemporaryDirectory() as temp:

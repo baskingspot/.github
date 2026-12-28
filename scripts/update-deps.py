@@ -70,6 +70,7 @@ GIT_PIN = re.compile(
 ORG_URL = re.compile(
     r"^(?:https?://github\.com/baskingspot/([a-z0-9-]+)|https://baskingspot\.dev/([a-z0-9-]+)/)"
 )
+ZIG_PACKAGES_CALL = re.compile(r"\bzigPackages\s*\{")
 VERSION = tuple[int, int, int]
 
 
@@ -825,6 +826,97 @@ def run_zon2nix(temp_repo: Path, source_repo: Path) -> None:
         raise UpdateError(f"{source_repo.name}: just zon2nix failed:\n{detail}")
 
 
+def run_nix_hash(temp_repo: Path, source_repo: Path) -> str:
+    result = subprocess.run(
+        [
+            "nix",
+            "develop",
+            str(source_repo),
+            "--command",
+            "just",
+            "nix-hash",
+        ],
+        cwd=temp_repo,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if result.returncode != 0:
+        detail = (result.stderr or result.stdout).strip()
+        raise UpdateError(f"{source_repo.name}: just nix-hash failed:\n{detail}")
+    lines = [line.strip() for line in result.stdout.splitlines() if line.strip()]
+    value = lines[-1] if lines else ""
+    if re.fullmatch(r"sha256-[A-Za-z0-9+/]+=*", value) is None:
+        raise UpdateError(
+            f"{source_repo.name}: just nix-hash printed {value!r}, not a sha256 hash"
+        )
+    return value
+
+
+def replace_zig_packages_hash(text: str, new_hash: str) -> str:
+    calls = list(ZIG_PACKAGES_CALL.finditer(text))
+    if len(calls) != 1:
+        raise UpdateError(
+            f"nix/package.nix: expected one zigPackages call, found {len(calls)}"
+        )
+    open_index = calls[0].end() - 1
+    depth = 0
+    close_index = -1
+    index = open_index
+    in_string = False
+    in_block_comment = False
+    while index < len(text):
+        char = text[index]
+        following = text[index + 1] if index + 1 < len(text) else ""
+        if in_block_comment:
+            if char == "*" and following == "/":
+                in_block_comment = False
+                index += 2
+                continue
+            index += 1
+            continue
+        if in_string:
+            if char == "\\":
+                index += 2
+                continue
+            if char == '"':
+                in_string = False
+            index += 1
+            continue
+        if char == "#":
+            newline = text.find("\n", index)
+            index = len(text) if newline == -1 else newline + 1
+            continue
+        if char == "/" and following == "*":
+            in_block_comment = True
+            index += 2
+            continue
+        if char == '"':
+            in_string = True
+            index += 1
+            continue
+        if char == "{":
+            depth += 1
+        elif char == "}":
+            depth -= 1
+            if depth == 0:
+                close_index = index
+                break
+        index += 1
+    if close_index == -1:
+        raise UpdateError("nix/package.nix: unterminated zigPackages call")
+    block = text[open_index : close_index + 1]
+    hashes = list(re.finditer(r'\bhash\s*=\s*"([^"]*)"', block))
+    if len(hashes) != 1:
+        raise UpdateError(
+            "nix/package.nix: expected one hash in the zigPackages call, "
+            f"found {len(hashes)}"
+        )
+    start = open_index + hashes[0].start(1)
+    end = open_index + hashes[0].end(1)
+    return text[:start] + new_hash + text[end:]
+
+
 def _write_changes(temp_repo: Path, source_repo: Path) -> dict[str, bytes]:
     changes: dict[str, bytes] = {}
     manifests = sorted(temp_repo.rglob("build.zig.zon"))
@@ -848,13 +940,23 @@ def simulate_repo(
     apply: bool,
     pool: ZigPool,
     zon2nix_fn: Callable[[Path, Path], None],
+    nix_hash_fn: Callable[[Path, Path], str],
 ) -> Simulation:
     temp_parent = tempfile.TemporaryDirectory(prefix=f"baskingspot-deps-{repo}-")
     try:
         temp_root = Path(temp_parent.name)
         temp_repo = temp_root / repo_path.name
         has_zon2nix = (repo_path / "build.zig.zon.nix").is_file()
-        _copy_tracked_files(repo_path, temp_repo, full=apply and has_zon2nix)
+        package_nix = repo_path / "nix" / "package.nix"
+        has_nix_packages = (
+            package_nix.is_file()
+            and ZIG_PACKAGES_CALL.search(package_nix.read_text()) is not None
+        )
+        _copy_tracked_files(
+            repo_path,
+            temp_repo,
+            full=apply and (has_zon2nix or has_nix_packages),
+        )
         fetcher = pool.fetcher_for(repo_path)
         for candidate in sorted(
             candidates, key=lambda item: (item.pin.rel_path, item.pin.key)
@@ -881,6 +983,19 @@ def simulate_repo(
                 source_nix = repo_path / "build.zig.zon.nix"
                 if first != source_nix.read_bytes():
                     changes["build.zig.zon.nix"] = first
+            if apply and has_nix_packages:
+                first_hash = nix_hash_fn(temp_repo, repo_path)
+                second_hash = nix_hash_fn(temp_repo, repo_path)
+                if first_hash != second_hash:
+                    raise UpdateError(f"{repo}: just nix-hash did not settle")
+                temp_package = temp_repo / "nix" / "package.nix"
+                source_package = repo_path / "nix" / "package.nix"
+                updated = replace_zig_packages_hash(
+                    temp_package.read_text(), first_hash
+                )
+                temp_package.write_text(updated)
+                if updated.encode() != source_package.read_bytes():
+                    changes["nix/package.nix"] = updated.encode()
             return Simulation(
                 repo, "available", changes=changes, lines=_candidate_rows(candidates)
             )
@@ -965,12 +1080,16 @@ def run_update(
     *,
     remotes_fn: Callable[[str], dict[str, str]] | None = None,
     run_zon2nix_fn: Callable[[Path, Path], None] | None = None,
+    run_nix_hash_fn: Callable[[Path, Path], str] | None = None,
     pkg_dir: Path | None = None,
 ) -> int:
     remotes_impl = remotes_fn or remotes
     zon2nix_impl = run_zon2nix_fn or run_zon2nix
+    nix_hash_impl = run_nix_hash_fn or run_nix_hash
     try:
-        return _run_update_impl(args, remotes_impl, zon2nix_impl, pkg_dir)
+        return _run_update_impl(
+            args, remotes_impl, zon2nix_impl, nix_hash_impl, pkg_dir
+        )
     except UpdateError as exc:
         print(str(exc), file=sys.stderr)
         return 1
@@ -980,6 +1099,7 @@ def _run_update_impl(
     args: argparse.Namespace,
     remotes_fn: Callable[[str], dict[str, str]],
     zon2nix_fn: Callable[[Path, Path], None],
+    nix_hash_fn: Callable[[Path, Path], str],
     pkg_dir: Path | None,
 ) -> int:
     root = args.root
@@ -1061,6 +1181,7 @@ def _run_update_impl(
                 apply=args.apply,
                 pool=pool,
                 zon2nix_fn=zon2nix_fn,
+                nix_hash_fn=nix_hash_fn,
             )
     finally:
         if pool is not None:
@@ -1211,24 +1332,19 @@ def main(argv: list[str] | None = None) -> int:
     )
     args = parser.parse_args(argv)
 
-    args.root = args.root.resolve()
-    if not args.root.is_dir():
-        sys.exit(f"{args.root} is not a directory")
-    if args.check:
-        if (
-            args.commit
-            or args.push
-            or args.dry_run
-            or args.ref
-            or args.dep
-            or args.repo
-            or args.apply
-        ):
-            sys.exit(
-                "--check is read-only and does not combine with "
-                "--dry-run, --repo, --dep, --ref, --apply, --commit, or --push"
-            )
-        return run_check(args)
+    if args.check and (
+        args.dry_run
+        or args.ref
+        or args.dep
+        or args.repo
+        or args.apply
+        or args.commit
+        or args.push
+    ):
+        sys.exit(
+            "--check is read-only and does not combine with "
+            "--dry-run, --repo, --dep, --ref, --apply, --commit, or --push"
+        )
     if args.commit or args.push:
         sys.exit(
             "--commit and --push were removed; --apply edits files only. "
@@ -1238,6 +1354,11 @@ def main(argv: list[str] | None = None) -> int:
         sys.exit("--ref requires a named dependency: pass --dep NAME")
     if args.apply and args.dry_run:
         sys.exit("--apply and --dry-run cannot be combined")
+    args.root = args.root.resolve()
+    if not args.root.is_dir():
+        sys.exit(f"{args.root} is not a directory")
+    if args.check:
+        return run_check(args)
     if args.apply and not args.repo and not args.dep:
         is_single_repo = (args.root / ".git").exists() and (
             args.root / "build.zig.zon"
