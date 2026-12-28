@@ -11,7 +11,10 @@
   outputs =
     inputs@{ flake-parts, ... }:
     flake-parts.lib.mkFlake { inherit inputs; } {
-      imports = [ inputs.baskingspot.flakeModules.base ];
+      imports = with inputs.baskingspot.flakeModules; [
+        base
+        zig."0.17"
+      ];
 
       perSystem =
         { pkgs, config, ... }:
@@ -31,7 +34,10 @@
         in
         {
           devShells.default = pkgs.mkShell {
-            inputsFrom = [ config.devShells.base ];
+            inputsFrom = [
+              config.devShells.base
+              config.devShells."zig-0-17"
+            ];
 
             packages =
               with pkgs;

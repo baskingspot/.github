@@ -37,7 +37,7 @@ fmt:
 test:
     cd audit && python3 -m unittest -v test_repo_settings test_repo_labels test_audit test_release_status
     cd scaffold && python3 -m unittest -v test_incubate
-    cd scripts && python3 -m unittest -v test_update_deps test_worktree_sweep
+    cd scripts && python3 -m unittest -v test_update_deps test_worktree_sweep test_zig_graph
 
 [doc("Everything CI runs")]
 [group("ci")]
@@ -67,7 +67,7 @@ labels *ARGS:
 release-prep VERSION:
     python3 {{ justfile_directory() }}/scripts/release-prep.py {{ VERSION }}
 
-[doc("Align the org's Zig dependency pins across the checkouts in ~/code/baskingspot. Pass --dry-run, --dep, --ref, --commit, --push")]
+[doc("Align the org's Zig dependency pins across the checkouts in ~/code/baskingspot. Pass --dry-run, --dep, --ref, --commit, --push, or --check for the read-only split graph report")]
 [group("audit")]
 [no-cd]
 bump-deps *ARGS:

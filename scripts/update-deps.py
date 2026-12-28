@@ -19,15 +19,28 @@ consumer's build graph (http#68).
     python3 update-deps.py --dry-run
     python3 update-deps.py --dep testingx
     python3 update-deps.py --ref v0.2.0 --commit --push
+    python3 update-deps.py --check
 """
 
 from __future__ import annotations
 
 import argparse
+import os
 import re
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
+
+from zig_graph import (
+    GraphWalker,
+    PackageStore,
+    ZigFetcher,
+    ZigGraphError,
+    discover_roots,
+    format_discovery,
+    format_result,
+)
 
 ORG = "baskingspot"
 SKIP = ("zig-pkg", "zig-out", ".zig-cache", ".git", "node_modules", "worktrees")
@@ -148,6 +161,48 @@ def zon_files(root: Path) -> list[Path]:
     return sorted(files)
 
 
+def run_check(args: argparse.Namespace) -> int:
+    """Walk every tracked root graph under --root and report splits, read-only."""
+    try:
+        discovery = discover_roots(args.root)
+    except ZigGraphError as exc:
+        sys.exit(str(exc))
+    if not discovery.roots:
+        sys.exit(f"no tracked build.zig.zon under {args.root}")
+
+    temp_dir: tempfile.TemporaryDirectory[str] | None = None
+    fetcher: ZigFetcher | None = None
+    try:
+        if args.pkg_dir is None:
+            temp_dir = tempfile.TemporaryDirectory(prefix="baskingspot-deps-check-")
+            pkg_dir = Path(temp_dir.name) / "pkg"
+        else:
+            pkg_dir = args.pkg_dir.resolve()
+        if not args.offline:
+            zig = args.zig or os.environ.get("ZIG") or "zig"
+            fetcher = ZigFetcher(pkg_dir, zig)
+        store = PackageStore([pkg_dir], fetch=fetcher, offline=args.offline)
+        walker = GraphWalker(store)
+        exit_code = 0
+        for spec in discovery.roots:
+            result = walker.walk(spec.path, spec.label)
+            if not result.ok:
+                exit_code = 1
+            for line in format_result(result):
+                print(line)
+        excluded = format_discovery(discovery)
+        if excluded:
+            print()
+            for line in excluded:
+                print(line)
+        return exit_code
+    finally:
+        if fetcher is not None:
+            fetcher.close()
+        if temp_dir is not None:
+            temp_dir.cleanup()
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument(
@@ -164,11 +219,39 @@ def main() -> int:
     parser.add_argument(
         "--push", action="store_true", help="Push each commit. Implies --commit."
     )
+    parser.add_argument(
+        "--check",
+        action="store_true",
+        help="Walk every tracked root graph under --root and report splits. No writes.",
+    )
+    parser.add_argument(
+        "--pkg-dir",
+        type=Path,
+        help="Use this package directory for --check instead of a temporary one.",
+    )
+    parser.add_argument(
+        "--offline",
+        action="store_true",
+        help="Do not fetch missing packages in --check mode.",
+    )
+    parser.add_argument(
+        "--zig",
+        help="The zig executable to use for --check fetches. Defaults to PATH or $ZIG.",
+    )
     args = parser.parse_args()
 
     args.root = args.root.resolve()
     if not args.root.is_dir():
         sys.exit(f"{args.root} is not a directory")
+    if args.check:
+        if args.commit or args.push or args.dry_run or args.ref or args.dep:
+            sys.exit(
+                "--check is read-only and does not combine with "
+                "--dry-run, --dep, --ref, --commit, or --push"
+            )
+        return run_check(args)
+    if args.pkg_dir is not None or args.offline or args.zig:
+        sys.exit("--pkg-dir, --offline, and --zig require --check")
     commit = args.commit or args.push
 
     wanted = args.dep or []
