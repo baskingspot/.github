@@ -116,6 +116,7 @@ class TextTest(unittest.TestCase):
         text = inc.render_justfile("mylib", "Does a thing.")
         self.assertIn("[private]\ndefault:", text)
         self.assertIn("ci: test bench-smoke lint", text)
+        self.assertIn("\n    baskingspot-lint src\n", text)
         self.assertIn("zig build bench -- {{ ARGS }}", text)
         self.assertIn("zig build bench -- --benchtime=8x --count=1 --no-env", text)
         self.assertEqual(text.count('[group("bench")]'), 2)
@@ -181,7 +182,7 @@ class UnchangedTest(unittest.TestCase):
         text = inc.render_justfile("mylib", "Does a thing.")
         self.assertEqual(
             hashlib.sha256(text.encode()).hexdigest(),
-            "3047a516de27cef9e7bcc6dfec35b2a77e1ee2a052cd128b74cb7a3dfcb341c2",
+            "93f57a1aa1fa6da6eff2d9eb1a05e665b5ca5422dd24fa3a7a292db7ac55df74",
         )
         self.assertNotIn("check: test", text)
         self.assertIn("\n    ziglint\n", text)
