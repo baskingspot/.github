@@ -741,6 +741,9 @@ class ZigPool:
     def executable_for(self, repo_path: Path) -> str:
         if self.zig:
             return self.zig
+        configured = os.environ.get("ZIG")
+        if configured:
+            return configured
         found = shutil.which("zig")
         if found is not None:
             return found
@@ -1140,7 +1143,8 @@ def _run_update_impl(
         print(f"{repo}:")
         for status in ("current", "available", "tool", "frozen", "held"):
             if status in rows_by_status:
-                print(f"  {status}: {'; '.join(rows_by_status[status])}")
+                label = "available (tool)" if status == "tool" else status
+                print(f"  {label}: {'; '.join(rows_by_status[status])}")
     print(
         "summary: "
         f"{counts['current']} current, {counts['available']} available, "

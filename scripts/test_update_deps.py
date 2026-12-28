@@ -455,7 +455,7 @@ class ApplyTests(unittest.TestCase):
         )
         self.assertEqual(0, code, err)
         self.assertIn("available: stdx v0.1.0 -> v0.2.0", out)
-        self.assertIn("tool: testingx v0.1.0 -> v0.2.0", out)
+        self.assertIn("available (tool): testingx v0.1.0 -> v0.2.0", out)
         self.assertEqual(manifest, (repo / "build.zig.zon").read_text())
 
         args = make_args(self.root, repo=["demo"], apply=True, zig=str(self.zig))
