@@ -16,6 +16,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import posixpath
 import re
 import subprocess
 import sys
@@ -324,6 +325,246 @@ def dependency_url_findings(text: str) -> list[str]:
         elif not re.fullmatch(r"#[0-9a-f]{40}", rest):
             errors.append(f"{dep}: a GitHub pin should be git+...#<commit>")
     return errors
+
+
+def minimum_zig(manifest: str) -> str | None:
+    """The major.minor of `minimum_zig_version` in build.zig.zon."""
+    match = re.search(
+        r'^\s*\.minimum_zig_version = "(\d+\.\d+)', manifest, re.MULTILINE
+    )
+    return match.group(1) if match else None
+
+
+def heading_section(text: str, heading: str) -> str | None:
+    """The body under the first `## heading`, outside code fences."""
+    lines = text.splitlines()
+    fenced = False
+    start: int | None = None
+    for i, line in enumerate(lines):
+        if line.lstrip().startswith("```"):
+            fenced = not fenced
+            continue
+        if fenced:
+            continue
+        if start is not None:
+            if re.match(r"#{1,2}\s", line):
+                return "\n".join(lines[start:i])
+            continue
+        if line.strip() == f"## {heading}":
+            start = i + 1
+    return None if start is None else "\n".join(lines[start:])
+
+
+def prose_without_fences(text: str) -> str:
+    """The text with fenced code blocks removed."""
+    kept: list[str] = []
+    fenced = False
+    for line in text.splitlines():
+        if line.lstrip().startswith("```"):
+            fenced = not fenced
+            continue
+        if not fenced:
+            kept.append(line)
+    return "\n".join(kept)
+
+
+def last_sentence(text: str) -> str:
+    """The last sentence of prose, not split on a version number's periods."""
+    collapsed = re.sub(r"\s+", " ", text).strip()
+    if not collapsed:
+        return ""
+    parts = re.split(r"(?<=[.!?])\s+", collapsed)
+    abbreviations = re.compile(r"(?:\b[A-Za-z]\.){2,}$|\b(?:vs|etc)\.$")
+    while len(parts) > 1 and abbreviations.search(parts[-2]):
+        parts[-2:] = [f"{parts[-2]} {parts[-1]}"]
+    return parts[-1].strip()
+
+
+ZIG_VERSION = re.compile(r"\bZig\s+(\d+)\.(\d+)")
+
+
+def zig_version_findings(version: str, readme: str, guide: str) -> list[str]:
+    """The last sentence of `## Install` names and agrees on the Zig version."""
+    findings: list[str] = []
+    for label, text in (("README.md", readme), ("docs/content/_index.md", guide)):
+        section = heading_section(text, "Install")
+        if section is None:
+            findings.append(f"{label}: no `## Install` section")
+            continue
+        sentence = last_sentence(prose_without_fences(section))
+        found = {f"{m.group(1)}.{m.group(2)}" for m in ZIG_VERSION.finditer(sentence)}
+        if not found:
+            findings.append(
+                f"{label}: the last sentence of `## Install` does not name the Zig version"
+            )
+        elif version not in found:
+            named = ", ".join(f"Zig {v}" for v in sorted(found))
+            findings.append(
+                f"{label}: the last sentence of `## Install` says {named}, "
+                f"build.zig.zon says Zig {version}"
+            )
+    return findings
+
+
+ZIG_BUILD_DIRS = {"zig-out", "zig-pkg", ".zig-cache", "zig-cache", ".git"}
+ZIG_TEST_DIRS = {"test", "tests", "bench", "benchmarks", "fuzz", "fixtures"}
+
+
+def is_test_file(path: Path) -> bool:
+    """A Zig file that is test, bench, fuzz, or fixture code, not the library."""
+    if any(part in ZIG_TEST_DIRS for part in path.parts[:-1]):
+        return True
+    name = path.name
+    return (
+        name in ("test.zig", "tests.zig", "fuzz.zig")
+        or name.startswith("test_")
+        or name.endswith(("_test.zig", "_tests.zig", "_bench.zig"))
+    )
+
+
+def zig_tokens(text: str) -> list[tuple[int, str, str]]:
+    """Zig tokens with line numbers, skipping comments and literal contents."""
+    tokens: list[tuple[int, str, str]] = []
+    i = 0
+    line = 1
+    length = len(text)
+    while i < length:
+        char = text[i]
+        if char == "\n":
+            line += 1
+            i += 1
+        elif char.isspace():
+            i += 1
+        elif text.startswith("//", i):
+            end = text.find("\n", i)
+            i = length if end == -1 else end
+        elif char in "\"'":
+            quote = char
+            start_line = line
+            j = i + 1
+            chars: list[str] = []
+            while j < length:
+                c = text[j]
+                if c == "\\":
+                    chars.append(text[j : j + 2])
+                    j += 2
+                elif c == quote:
+                    j += 1
+                    break
+                else:
+                    if c == "\n":
+                        line += 1
+                    chars.append(c)
+                    j += 1
+            kind = "string" if quote == '"' else "char"
+            tokens.append((start_line, kind, "".join(chars)))
+            i = j
+        elif text.startswith("\\\\", i):
+            end = text.find("\n", i)
+            i = length if end == -1 else end
+        elif char.isalpha() or char in "_@":
+            j = i + 1
+            while j < length and (text[j].isalnum() or text[j] == "_"):
+                j += 1
+            tokens.append((line, "ident", text[i:j]))
+            i = j
+        elif char.isdigit():
+            j = i + 1
+            while j < length and (text[j].isalnum() or text[j] in "_."):
+                j += 1
+            tokens.append((line, "number", text[i:j]))
+            i = j
+        else:
+            tokens.append((line, "punct", char))
+            i += 1
+    return tokens
+
+
+def zig_production_imports(text: str) -> list[tuple[int, str]]:
+    """`@import` targets outside test blocks and comments."""
+    tokens = zig_tokens(text)
+    imports: list[tuple[int, str]] = []
+    depth = 0
+    test_depth: int | None = None
+    test_pending = False
+    i = 0
+    while i < len(tokens):
+        line, kind, value = tokens[i]
+        if kind == "ident" and value == "test" and depth == 0 and test_depth is None:
+            test_pending = True
+        elif kind == "punct" and value == "{":
+            depth += 1
+            if test_pending:
+                test_pending = False
+                test_depth = depth
+        elif kind == "punct" and value == "}":
+            if test_depth is not None and depth == test_depth:
+                test_depth = None
+            depth -= 1
+        elif (
+            kind == "ident"
+            and value == "@import"
+            and test_depth is None
+            and i + 3 < len(tokens)
+            and tokens[i + 1][1:] == ("punct", "(")
+            and tokens[i + 2][1] == "string"
+            and tokens[i + 3][1:] == ("punct", ")")
+        ):
+            imports.append((line, tokens[i + 2][2]))
+            i += 3
+        i += 1
+    return imports
+
+
+def layering_findings(sources: dict[str, str]) -> list[str]:
+    """Production files must not import the root.zig of their source tree."""
+    roots = sorted(
+        path
+        for path in sources
+        if Path(path).name == "root.zig"
+        and len(Path(path).parts) >= 2
+        and Path(path).parts[-2] == "src"
+        and not any(part in ZIG_BUILD_DIRS | ZIG_TEST_DIRS for part in Path(path).parts)
+    )
+    findings: list[str] = []
+    for root in roots:
+        src_dir = posixpath.dirname(root)
+        for rel, text in sorted(sources.items()):
+            if rel == root or not rel.endswith(".zig"):
+                continue
+            if not rel.startswith(src_dir + "/"):
+                continue
+            parts = Path(rel)
+            if any(part in ZIG_BUILD_DIRS for part in parts.parts):
+                continue
+            if is_test_file(parts):
+                continue
+            base = posixpath.dirname(rel)
+            for line, target in zig_production_imports(text):
+                if not target.endswith(".zig"):
+                    continue
+                if posixpath.normpath(posixpath.join(base, target)) == root:
+                    findings.append(
+                        f"{rel}:{line} imports the module root {root}; "
+                        "import the leaf module directly"
+                    )
+    return findings
+
+
+def check_layering(repo: Repo) -> None:
+    """A library's leaf modules import nothing from the root above them."""
+    if repo.name == META_REPO or repo.read(".github/release.yaml") is not None:
+        return
+    if repo.read("src/root.zig") is None:
+        return
+    sources: dict[str, str] = {}
+    for file in sorted(repo.path.rglob("*.zig")):
+        rel = file.relative_to(repo.path)
+        if any(part in ZIG_BUILD_DIRS for part in rel.parts):
+            continue
+        sources[rel.as_posix()] = file.read_text(encoding="utf-8", errors="replace")
+    for finding in layering_findings(sources):
+        repo.add("error", "layering", finding)
 
 
 def check_dependencies(repo: Repo) -> None:
@@ -927,6 +1168,12 @@ def check_readme(repo: Repo) -> None:
         guide = repo.read("docs/content/_index.md") or ""
         for finding in chapter_list_findings(repo.name, readme, guide):
             repo.add("error", "readme", finding)
+        if repo.read(".github/release.yaml") is None:
+            manifest = repo.read("build.zig.zon") or ""
+            version = minimum_zig(manifest)
+            if version is not None:
+                for finding in zig_version_findings(version, readme, guide):
+                    repo.add("error", "readme", finding)
         for finding in slop_link_findings("docs/content/_index.md", guide):
             repo.add("error", "docs", finding)
         for finding in guide_link_findings(guide):
@@ -1301,6 +1548,7 @@ def main() -> int:
             check_release_caller(repo)
             check_release_permissions(repo)
             check_dependencies(repo)
+            check_layering(repo)
             check_readme(repo)
             check_brand(repo, scratch)
             check_site(repo, roster, router)

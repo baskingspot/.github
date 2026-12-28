@@ -311,6 +311,197 @@ class InstallCommandTests(unittest.TestCase):
         )
 
 
+class ZigVersionTests(unittest.TestCase):
+    README = (
+        "## Install\n\n"
+        "```sh\nzig fetch --save git+https://github.com/baskingspot/cli\n```\n\n"
+        "`cli` builds with Zig 0.17.\n"
+    )
+    GUIDE = (
+        "# Getting started\n\n"
+        "## Install\n\n"
+        "Install it.\n\n"
+        "`cli` builds with Zig 0.17.\n\n"
+        "## Import it\n\n"
+        "Nothing here.\n"
+    )
+
+    def test_a_matching_major_minor_is_clean(self) -> None:
+        self.assertEqual(
+            audit.zig_version_findings("0.17", self.README, self.GUIDE), []
+        )
+
+    def test_the_patch_version_may_differ(self) -> None:
+        readme = self.README.replace("Zig 0.17", "Zig 0.17.1 or later")
+        self.assertEqual(audit.zig_version_findings("0.17", readme, self.GUIDE), [])
+
+    def test_a_different_major_minor_is_an_error(self) -> None:
+        readme = self.README.replace("Zig 0.17", "Zig 0.16")
+        errors = audit.zig_version_findings("0.17", readme, self.GUIDE)
+        self.assertEqual(len(errors), 1)
+        self.assertIn("README.md", errors[0])
+        self.assertIn("Zig 0.16", errors[0])
+        self.assertIn("Zig 0.17", errors[0])
+
+    def test_a_missing_version_sentence_is_an_error(self) -> None:
+        guide = "# Getting started\n\n## Install\n\nInstall it.\n"
+        errors = audit.zig_version_findings("0.17", self.README, guide)
+        self.assertEqual(len(errors), 1)
+        self.assertIn("docs/content/_index.md", errors[0])
+        self.assertIn("does not name", errors[0])
+
+    def test_the_version_must_be_in_the_last_sentence(self) -> None:
+        readme = self.README.replace(
+            "`cli` builds with Zig 0.17.\n",
+            "`cli` builds with Zig 0.17. It has one dependency.\n",
+        )
+        errors = audit.zig_version_findings("0.17", readme, self.GUIDE)
+        self.assertEqual(len(errors), 1)
+        self.assertIn("README.md", errors[0])
+
+    def test_a_version_inside_a_code_fence_does_not_count(self) -> None:
+        readme = "## Install\n\n```\nZig 0.17\n```\n\nInstall it with `zig fetch`.\n"
+        errors = audit.zig_version_findings("0.17", readme, self.GUIDE)
+        self.assertEqual(len(errors), 1)
+
+    def test_a_patch_version_does_not_split_the_sentence(self) -> None:
+        self.assertEqual(
+            audit.last_sentence(
+                "`html` requires Zig 0.17.1 or later in the 0.17 series."
+            ),
+            "`html` requires Zig 0.17.1 or later in the 0.17 series.",
+        )
+
+    def test_a_lowercase_sentence_start_is_a_new_sentence(self) -> None:
+        self.assertEqual(
+            audit.last_sentence("It depends on compress. image builds with Zig 0.17."),
+            "image builds with Zig 0.17.",
+        )
+
+    def test_an_abbreviation_does_not_end_the_sentence(self) -> None:
+        self.assertEqual(
+            audit.last_sentence(
+                "It supports formats, e.g. PNG. It builds with Zig 0.17."
+            ),
+            "It builds with Zig 0.17.",
+        )
+        self.assertEqual(
+            audit.last_sentence("It builds with Zig 0.17, e.g. on Linux."),
+            "It builds with Zig 0.17, e.g. on Linux.",
+        )
+
+    def test_the_manifest_version_is_major_minor(self) -> None:
+        manifest = '    .minimum_zig_version = "0.17.1",\n'
+        self.assertEqual(audit.minimum_zig(manifest), "0.17")
+        self.assertIsNone(audit.minimum_zig("pub const x = 1;\n"))
+
+
+class LayeringTests(unittest.TestCase):
+    def test_a_leaf_importing_its_root_is_an_error(self) -> None:
+        sources = {
+            "src/root.zig": 'pub const Writer = @import("Writer.zig");\n',
+            "src/Writer.zig": 'const root = @import("root.zig");\n',
+        }
+        findings = audit.layering_findings(sources)
+        self.assertEqual(len(findings), 1)
+        self.assertIn("src/Writer.zig:1", findings[0])
+        self.assertIn("src/root.zig", findings[0])
+
+    def test_a_subdirectory_importing_the_root_by_relative_path_is_an_error(
+        self,
+    ) -> None:
+        sources = {
+            "src/root.zig": "",
+            "src/h2/engine/transport/tls.zig": 'const http = @import("../../../root.zig");\n',
+        }
+        findings = audit.layering_findings(sources)
+        self.assertEqual(len(findings), 1)
+        self.assertIn("src/h2/engine/transport/tls.zig:1", findings[0])
+
+    def test_a_root_importing_leaves_and_leaves_importing_leaves_are_clean(
+        self,
+    ) -> None:
+        sources = {
+            "src/root.zig": 'pub const a = @import("a.zig");\n',
+            "src/a.zig": 'const b = @import("b.zig");\n',
+            "src/b.zig": 'const std = @import("std");\n',
+        }
+        self.assertEqual(audit.layering_findings(sources), [])
+
+    def test_an_import_inside_a_test_block_is_exempt(self) -> None:
+        sources = {
+            "src/root.zig": "",
+            "src/gauge.zig": (
+                'const std = @import("std");\n'
+                'test "writes a gauge" {\n'
+                '    const Writer = @import("root.zig").Writer;\n'
+                "    try std.testing.expect(true);\n"
+                "}\n"
+            ),
+        }
+        self.assertEqual(audit.layering_findings(sources), [])
+
+    def test_an_import_after_a_test_block_is_still_checked(self) -> None:
+        sources = {
+            "src/root.zig": "",
+            "src/mixed.zig": ('test {}\nconst root = @import("root.zig");\n'),
+        }
+        self.assertEqual(len(audit.layering_findings(sources)), 1)
+
+    def test_braces_in_strings_and_comments_do_not_end_a_test_block(self) -> None:
+        sources = {
+            "src/root.zig": "",
+            "src/tricky.zig": (
+                'test "braces" {\n'
+                '    const s = "}";\n'
+                "    // }\n"
+                '    const x = @import("root.zig");\n'
+                "    _ = s;\n"
+                "}\n"
+            ),
+        }
+        self.assertEqual(audit.layering_findings(sources), [])
+
+    def test_test_files_are_exempt(self) -> None:
+        for name in (
+            "src/test.zig",
+            "src/aead_conformance_tests.zig",
+            "src/tests/fixture.zig",
+            "src/x86_64/dispatch_tests.zig",
+            "src/bench/report.zig",
+            "src/gzip/fuzz.zig",
+        ):
+            sources = {"src/root.zig": "", name: 'const root = @import("root.zig");\n'}
+            if "/" in name and name.split("/")[1] in ("tests", "bench"):
+                sources[name] = 'const root = @import("../root.zig");\n'
+            self.assertEqual(audit.layering_findings(sources), [], name)
+
+    def test_nested_module_roots_are_not_the_package_root(self) -> None:
+        sources = {
+            "src/root.zig": 'pub const h1 = @import("h1/root.zig");\n',
+            "src/h1/root.zig": 'pub const leaf = @import("leaf.zig");\n',
+            "src/h1/leaf.zig": 'const h1 = @import("root.zig");\n',
+        }
+        self.assertEqual(audit.layering_findings(sources), [])
+
+    def test_an_integration_module_root_is_checked_in_its_own_tree(self) -> None:
+        sources = {
+            "src/root.zig": "",
+            "integrations/tls-std/src/root.zig": "",
+            "integrations/tls-std/src/client.zig": 'const tls = @import("root.zig");\n',
+        }
+        findings = audit.layering_findings(sources)
+        self.assertEqual(len(findings), 1)
+        self.assertIn("integrations/tls-std/src/client.zig", findings[0])
+
+    def test_an_import_in_a_comment_is_ignored(self) -> None:
+        sources = {
+            "src/root.zig": "",
+            "src/doc.zig": '//! Use `@import("root.zig")` nowhere.\n',
+        }
+        self.assertEqual(audit.layering_findings(sources), [])
+
+
 class NewestTagTests(unittest.TestCase):
     def test_newest_tag_orders_versions_numerically(self) -> None:
         tags = [
