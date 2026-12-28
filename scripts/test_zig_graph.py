@@ -593,6 +593,32 @@ class DiscoveryTests(unittest.TestCase):
             "historical result", excluded["alpha/utf/docs/slop/results/old"]
         )
 
+    def test_root_repo_is_discovered_beside_a_child_checkout(self) -> None:
+        subprocess.run(
+            ["git", "init", "-q", str(self.root)],
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+        write_manifest(self.root / "build.zig.zon", name="root", deps="")
+        (self.root / "build.zig").write_text("")
+        subprocess.run(
+            ["git", "-C", str(self.root), "add", "build.zig", "build.zig.zon"],
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+        child = self.root / "checker"
+        child.mkdir()
+        subprocess.run(
+            ["git", "init", "-q", str(child)],
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+        discovery = zig_graph.discover_roots(self.root)
+        self.assertEqual([self.root.name], [root.label for root in discovery.roots])
+
 
 class CliCheckTests(GraphTestCase):
     def init_repo(self, manifest: Path) -> None:

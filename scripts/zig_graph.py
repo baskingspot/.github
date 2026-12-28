@@ -658,8 +658,11 @@ def discover_roots(root: Path) -> Discovery:
             continue
         if (child / ".git").exists():
             repos.append(child)
-    if not repos and (root / ".git").exists() and (root / "build.zig.zon").is_file():
-        repos = [root]
+    # A root checkout can carry another git checkout inside it, as a CI job
+    # does when it checks out the checker beside the caller repo. The root is
+    # still a repo when it has its own manifest.
+    if (root / ".git").exists() and (root / "build.zig.zon").is_file():
+        repos.append(root)
     roots: list[RootSpec] = []
     excluded: list[ExcludedManifest] = []
     for repo in repos:
