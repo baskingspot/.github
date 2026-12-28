@@ -148,6 +148,7 @@ class ZigInitTest(unittest.TestCase):
         'const std = @import("std");\n'
         'try writer.print("Run `zig build test` to run the tests.\\n", .{});\n'
     )
+    # What `zig init` in Zig 0.17 writes.
     MAIN_ZIG = (
         "    // Try command `zig build test --fuzz -Doptimize=ReleaseFast` to see if "
         "it manages to fail this test case!\n"
@@ -186,7 +187,10 @@ class ZigInitTest(unittest.TestCase):
             root = Path(tmp)
             self.make_tree(root)
             inc.patch_zig_init(root)
-            lines = (root / "src" / "main.zig").read_text().splitlines()
+            text = (root / "src" / "main.zig").read_text()
+            self.assertIn("-Doptimize=fast", text)
+            self.assertNotIn("ReleaseFast", text)
+            lines = text.splitlines()
             self.assertEqual(len(lines), 2)
             self.assertLessEqual(max(len(line.encode()) for line in lines), 100)
 

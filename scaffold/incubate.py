@@ -352,8 +352,8 @@ def patch_zig_init(directory: Path) -> None:
         directory / "src" / "main.zig",
         "    // Try command `zig build test --fuzz -Doptimize=ReleaseFast` to see if "
         "it manages to fail this test case!",
-        "    // Try command `zig build test --fuzz -Doptimize=ReleaseFast` to see\n"
-        "    // if it manages to fail this test case!",
+        "    // Try command `zig build test --fuzz -Doptimize=fast` to see if it\n"
+        "    // manages to fail this test case!",
     )
 
 
