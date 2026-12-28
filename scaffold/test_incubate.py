@@ -84,11 +84,19 @@ class TextTest(unittest.TestCase):
         )
 
     def test_the_workflows_pin_the_gh_actions_release_by_sha_with_its_tag(self) -> None:
-        for text in (inc.render_ci(SHA, "v1.2.3"), inc.render_zizmor(SHA, "v1.2.3")):
+        for text in (
+            inc.render_ci(SHA, "v1.2.3"),
+            inc.render_zizmor(SHA, "v1.2.3"),
+            inc.render_release(SHA, "v1.2.3"),
+        ):
             self.assertIn(f"@{SHA} # v1.2.3", text)
             self.assertIn("permissions: {}", text)
         self.assertIn("secrets.CACHIX_AUTH_TOKEN", inc.render_ci(SHA, "v1.2.3"))
         self.assertNotIn("ubuntu-latest", inc.render_ci(SHA, "v1.2.3"))
+
+    def test_the_release_caller_grants_actions_read_for_the_ci_guard(self) -> None:
+        text = inc.render_release(SHA, "v1.2.3")
+        self.assertIn("      actions: read\n      contents: write\n", text)
 
     def test_agents_md_names_the_repo_and_the_settings_rule(self) -> None:
         text = inc.render_agents("mylib", "Does a thing.")

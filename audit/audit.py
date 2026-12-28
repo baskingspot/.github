@@ -336,6 +336,135 @@ def check_dependencies(repo: Repo) -> None:
             repo.add("error", "deps", f"{zon.relative_to(repo.path)}: {error}")
 
 
+# Permissions each shared release workflow needs on the caller job. GitHub
+# gives the called workflow the caller job's token permissions, and a job that
+# needs a scope the caller did not grant fails before it starts.
+RELEASE_WORKFLOW_PERMISSIONS = {
+    "release-library.yml": {
+        "actions": "read",  # verify-ci reads the CI run for the release commit
+        "contents": "write",  # release creates the tag and release
+    },
+    "release.yml": {
+        "contents": "write",  # publish creates the release
+        "id-token": "write",  # attestation signing
+        "attestations": "write",
+    },
+}
+
+PERMISSION_LEVEL = {"none": 0, "read": 1, "write": 2}
+
+
+def _permission_map(
+    lines: list[str], start: int, parent_indent: int
+) -> tuple[dict[str, str], int]:
+    """Read a `permissions:` block's scopes, and the line after it."""
+    scopes: dict[str, str] = {}
+    i = start
+    while i < len(lines):
+        raw = lines[i]
+        stripped = raw.strip()
+        if not stripped or stripped.startswith("#"):
+            i += 1
+            continue
+        indent = len(raw) - len(raw.lstrip(" "))
+        if indent <= parent_indent:
+            break
+        if indent == parent_indent + 2:
+            match = re.match(r"([a-z-]+):\s*(\S+)", stripped)
+            if match:
+                value = match.group(2).split("#", 1)[0].strip()
+                scopes[match.group(1)] = value
+        i += 1
+    return scopes, i
+
+
+def _workflow_jobs(
+    text: str,
+) -> tuple[dict[str, str], list[dict[str, Any]]]:
+    """Top-level permissions and each job's reusable workflow and permissions."""
+    lines = text.splitlines()
+    top: dict[str, str] = {}
+    jobs: list[dict[str, Any]] = []
+    in_jobs = False
+    current: dict[str, Any] | None = None
+    i = 0
+    while i < len(lines):
+        raw = lines[i]
+        stripped = raw.strip()
+        if not stripped or stripped.startswith("#"):
+            i += 1
+            continue
+        indent = len(raw) - len(raw.lstrip(" "))
+        if indent == 0:
+            if stripped.startswith("permissions:"):
+                value = stripped.split(":", 1)[1].strip()
+                if value == "{}":
+                    top = {}
+                    i += 1
+                else:
+                    top, i = _permission_map(lines, i + 1, 0)
+                continue
+            if stripped == "jobs:":
+                in_jobs = True
+                current = None
+                i += 1
+                continue
+            in_jobs = False
+            current = None
+            i += 1
+            continue
+        if not in_jobs:
+            i += 1
+            continue
+        if indent == 2 and stripped.endswith(":"):
+            current = {
+                "name": stripped[:-1].strip(),
+                "uses": None,
+                "permissions": None,
+            }
+            jobs.append(current)
+            i += 1
+            continue
+        if current is not None and indent == 4:
+            if stripped.startswith("uses:"):
+                current["uses"] = stripped.split(":", 1)[1].split("#", 1)[0].strip()
+                i += 1
+                continue
+            if stripped.startswith("permissions:"):
+                value = stripped.split(":", 1)[1].strip()
+                if value == "{}":
+                    current["permissions"] = {}
+                    i += 1
+                else:
+                    current["permissions"], i = _permission_map(lines, i + 1, 4)
+                continue
+        i += 1
+    return top, jobs
+
+
+def release_permission_findings(caller: str) -> list[str]:
+    """A release caller grants every permission the shared workflow needs."""
+    top, jobs = _workflow_jobs(caller)
+    errors: list[str] = []
+    for job in jobs:
+        uses = str(job["uses"] or "")
+        match = re.search(
+            rf"{ORG}/gh-actions/\.github/workflows/(release-library\.yml|release\.yml)@",
+            uses,
+        )
+        if match is None:
+            continue
+        shared = match.group(1)
+        granted = job["permissions"] if job["permissions"] is not None else top
+        for scope, needed in RELEASE_WORKFLOW_PERMISSIONS[shared].items():
+            have = granted.get(scope, "none")
+            if PERMISSION_LEVEL.get(have, 0) < PERMISSION_LEVEL[needed]:
+                errors.append(
+                    f"the {shared} caller job `{job['name']}` lacks `{scope}: {needed}`"
+                )
+    return errors
+
+
 def release_caller_findings(has_binaries: bool, caller: str) -> list[str]:
     """A repo that ships binaries releases through the program workflow."""
     if not has_binaries:
@@ -360,6 +489,15 @@ def check_release_caller(repo: Repo) -> None:
         True, repo.read(".github/workflows/release.yml") or ""
     )
     for error in errors:
+        repo.add("error", "release", error)
+
+
+def check_release_permissions(repo: Repo) -> None:
+    """The release caller grants the permissions the shared workflow needs."""
+    caller = repo.read(".github/workflows/release.yml")
+    if caller is None:
+        return
+    for error in release_permission_findings(caller):
         repo.add("error", "release", error)
 
 
@@ -1158,6 +1296,7 @@ def main() -> int:
             check_workflows(repo, release)
             check_release(repo)
             check_release_caller(repo)
+            check_release_permissions(repo)
             check_dependencies(repo)
             check_readme(repo)
             check_brand(repo, scratch)

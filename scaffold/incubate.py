@@ -282,6 +282,7 @@ permissions: {{}}
 jobs:
   release:
     permissions:
+      actions: read
       contents: write
     uses: baskingspot/gh-actions/.github/workflows/release-library.yml@{sha} # {tag}
     with:

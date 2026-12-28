@@ -376,6 +376,70 @@ class ReleaseCallerTests(unittest.TestCase):
         self.assertIn("does not call the program workflow", errors[0])
 
 
+class ReleasePermissionTests(unittest.TestCase):
+    LIBRARY = """name: release
+
+on:
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  release:
+    permissions:
+      actions: read
+      contents: write
+    uses: baskingspot/gh-actions/.github/workflows/release-library.yml@abc # v1.0.0
+"""
+
+    def test_a_library_caller_with_actions_read_is_clean(self) -> None:
+        self.assertEqual(audit.release_permission_findings(self.LIBRARY), [])
+
+    def test_a_library_caller_without_actions_read_is_an_error(self) -> None:
+        caller = self.LIBRARY.replace("      actions: read\n", "")
+        errors = audit.release_permission_findings(caller)
+        self.assertEqual(len(errors), 1)
+        self.assertIn("actions: read", errors[0])
+
+    def test_a_library_caller_needs_contents_write(self) -> None:
+        caller = self.LIBRARY.replace("contents: write", "contents: read")
+        errors = audit.release_permission_findings(caller)
+        self.assertEqual(len(errors), 1)
+        self.assertIn("contents: write", errors[0])
+
+    def test_another_job_does_not_hide_a_missing_permission(self) -> None:
+        caller = self.LIBRARY.replace(
+            "jobs:\n  release:\n",
+            "jobs:\n  archive-size:\n    permissions:\n      contents: read\n"
+            "    runs-on: ubuntu-26.04\n"
+            "    steps:\n      - run: true\n  release:\n",
+        )
+        self.assertEqual(audit.release_permission_findings(caller), [])
+
+    def test_a_program_caller_grants_its_full_permission_set(self) -> None:
+        caller = """permissions: {}
+
+jobs:
+  release:
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    uses: baskingspot/gh-actions/.github/workflows/release.yml@abc # v1.0.0
+"""
+        self.assertEqual(audit.release_permission_findings(caller), [])
+        errors = audit.release_permission_findings(
+            caller.replace("      id-token: write\n", "")
+        )
+        self.assertEqual(len(errors), 1)
+        self.assertIn("id-token: write", errors[0])
+
+    def test_a_workflow_that_is_not_a_release_caller_is_ignored(self) -> None:
+        self.assertEqual(
+            audit.release_permission_findings("jobs:\n  ci:\n    uses: x\n"), []
+        )
+
+
 class SlopLinkTests(unittest.TestCase):
     def test_a_human_doc_cannot_link_slop(self) -> None:
         findings = audit.slop_link_findings("README.md", "See docs/slop/notes.md.")
