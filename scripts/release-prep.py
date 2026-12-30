@@ -30,9 +30,17 @@ def run(*args: str) -> str:
     return result.stdout
 
 
+GITHUB_REMOTE = re.compile(
+    r"(?:"
+    r"[^@\s]+@github\.com:/?"
+    r"|(?:https?|ssh|git)://(?:[^@\s]+@)?github\.com/"
+    r")([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+?)(?:\.git)?"
+)
+
+
 def github_repo() -> str:
     url = run("git", "remote", "get-url", "origin").strip()
-    match = re.search(r"github\.com[:/]([^/]+/[^/]+?)(?:\.git)?$", url)
+    match = GITHUB_REMOTE.fullmatch(url)
     if match is None:
         sys.exit(f"cannot read owner/repo from {url}")
     return match.group(1)
@@ -93,8 +101,7 @@ def set_manifest_version(version: str) -> None:
     print(f"{path}: .version = {version}")
 
 
-def point_install_at_tag(version: str) -> None:
-    repo = github_repo()
+def point_install_at_tag(version: str, repo: str) -> None:
     name = repo.split("/")[1]
     archive = f"https://baskingspot.dev/{name}/v{version}.tar.gz"
     url = re.compile(
@@ -125,12 +132,13 @@ def main() -> int:
     if len(sys.argv) != 2 or not re.fullmatch(r"\d+\.\d+\.\d+", sys.argv[1]):
         sys.exit("usage: release-prep.py VERSION, such as 0.2.0")
     version = sys.argv[1]
+    repo = github_repo()
     if Path(".git").exists() and run("git", "tag", "-l", f"v{version}").strip():
         sys.exit(f"tag v{version} already exists")
     stamp_changelog(version)
     write_release_notes(version)
     set_manifest_version(version)
-    point_install_at_tag(version)
+    point_install_at_tag(version, repo)
     print("review the diff, commit it, push, then dispatch release.yml")
     return 0
 
