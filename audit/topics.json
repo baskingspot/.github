@@ -26,6 +26,13 @@
       "zig-lang",
       "zig-package"
     ],
+    "arocc": [
+      "aro",
+      "compiler",
+      "zig",
+      "zig-lang",
+      "zig-package"
+    ],
     "bencode": [
       "bittorrent",
       "serialization",
@@ -326,6 +333,12 @@
     "tracy": [
       "profiler",
       "tracy",
+      "zig",
+      "zig-lang",
+      "zig-package"
+    ],
+    "translate-c": [
+      "translate-c",
       "zig",
       "zig-lang",
       "zig-package"
