@@ -202,6 +202,14 @@
       "zig-lang",
       "zig-package"
     ],
+    "pguana": [
+      "postgres",
+      "postgres-extension",
+      "postgresql",
+      "zig",
+      "zig-lang",
+      "zig-package"
+    ],
     "protobuf": [
       "protobuf",
       "protocol-buffers",

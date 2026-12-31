@@ -399,6 +399,50 @@ def patch_zig_init(directory: Path, name: str | None = None) -> None:
         "//! By convention, root.zig is the root source file when making a package.\n"
         '\nconst std = @import("std");',
     )
+    # baskingspot-lint std-alias rules: std.testing, std.mem.Allocator, and
+    # std.debug.print get a bare alias beside the imports, and the use site
+    # names the alias.
+    replace_once(
+        directory / "src" / "root.zig",
+        'const std = @import("std");\nconst Io = std.Io;\n',
+        'const std = @import("std");\n'
+        "const Io = std.Io;\n"
+        "const testing = std.testing;\n",
+    )
+    replace_once(
+        directory / "src" / "root.zig",
+        "    try std.testing.expect(add(3, 7) == 10);\n",
+        "    try testing.expect(add(3, 7) == 10);\n",
+    )
+    replace_once(
+        directory / "src" / "main.zig",
+        'const std = @import("std");\nconst Io = std.Io;\n',
+        'const std = @import("std");\n'
+        "const Io = std.Io;\n"
+        "const Allocator = std.mem.Allocator;\n"
+        "const testing = std.testing;\n"
+        "const print = std.debug.print;\n",
+    )
+    replace_once(
+        directory / "src" / "main.zig",
+        '    std.debug.print("All your {s} are belong to us.\\n", .{"codebase"});\n',
+        '    print("All your {s} are belong to us.\\n", .{"codebase"});\n',
+    )
+    replace_once(
+        directory / "src" / "main.zig",
+        "    const arena: std.mem.Allocator = init.arena.allocator();\n",
+        "    const arena: Allocator = init.arena.allocator();\n",
+    )
+    main_path = directory / "src" / "main.zig"
+    main_text = main_path.read_text(encoding="utf-8")
+    if main_text.count("std.testing.") != 6:
+        raise SystemExit(
+            f"{main_path} does not use std.testing. six times. Zig changed its "
+            "output, or the tree was edited by hand"
+        )
+    main_path.write_text(
+        main_text.replace("std.testing.", "testing."), encoding="utf-8"
+    )
     # ziglint Z034: a print with no placeholders is a writeAll.
     replace_once(
         directory / "src" / "root.zig",

@@ -231,12 +231,46 @@ class ZigInitTest(unittest.TestCase):
     ROOT_ZIG = (
         "//! By convention, root.zig is the root source file when making a package.\n"
         'const std = @import("std");\n'
+        "const Io = std.Io;\n"
+        "\n"
+        "/// Explain the function below.\n"
         'try writer.print("Run `zig build test` to run the tests.\\n", .{});\n'
+        "\n"
+        'test "basic add functionality" {\n'
+        "    try std.testing.expect(add(3, 7) == 10);\n"
+        "}\n"
     )
     # What `zig init` in Zig 0.17 writes.
     MAIN_ZIG = (
+        'const std = @import("std");\n'
+        "const Io = std.Io;\n"
+        "\n"
+        'const mylib = @import("mylib");\n'
+        "\n"
+        "pub fn main(init: std.process.Init) !void {\n"
+        "    // Prints to stderr, unbuffered, ignoring potential errors.\n"
+        '    std.debug.print("All your {s} are belong to us.\\n", .{"codebase"});\n'
+        "\n"
+        "    const arena: std.mem.Allocator = init.arena.allocator();\n"
+        "\n"
         "    // Try command `zig build test --fuzz -Doptimize=ReleaseFast` to see if "
         "it manages to fail this test case!\n"
+        "}\n"
+        "\n"
+        'test "one" {\n'
+        "    const gpa = std.testing.allocator;\n"
+        "    try std.testing.expectEqual(@as(i32, 42), 42);\n"
+        "}\n"
+        "\n"
+        'test "two" {\n'
+        "    try std.testing.fuzz({}, testOne, .{});\n"
+        "    const gpa = std.testing.allocator;\n"
+        "    try std.testing.expectEqualSlices(u8, &.{}, &.{});\n"
+        "}\n"
+        "fn testOne(context: void, smith: *std.testing.Smith) !void {\n"
+        "    _ = context;\n"
+        "    _ = smith;\n"
+        "}\n"
     )
     ZON = (
         "    // `zig build --fetch` can be used to fetch all dependencies of a "
@@ -319,8 +353,24 @@ pub fn build(b: *std.Build) void {
             self.assertIn("-Doptimize=fast", text)
             self.assertNotIn("ReleaseFast", text)
             lines = text.splitlines()
-            self.assertEqual(len(lines), 2)
             self.assertLessEqual(max(len(line.encode()) for line in lines), 100)
+
+    def test_std_uses_become_bare_aliases(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self.make_tree(root)
+            inc.patch_zig_init(root, "mylib")
+            root_text = (root / "src" / "root.zig").read_text()
+            main_text = (root / "src" / "main.zig").read_text()
+            self.assertIn("const testing = std.testing;", root_text)
+            self.assertIn("try testing.expect(", root_text)
+            self.assertNotIn("std.testing.", root_text)
+            self.assertIn("const Allocator = std.mem.Allocator;", main_text)
+            self.assertIn("const testing = std.testing;", main_text)
+            self.assertIn("const print = std.debug.print;", main_text)
+            self.assertNotIn("std.testing.", main_text)
+            self.assertIn("const arena: Allocator = init.arena.allocator();", main_text)
+            self.assertIn('    print("All your {s} are belong to us.', main_text)
 
     def test_the_build_zig_wires_the_runner_and_the_bench(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
