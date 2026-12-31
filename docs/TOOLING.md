@@ -51,6 +51,21 @@ Each language has its own module in `baskingspot/nix`: `zig`, `terraform`, `shel
 
 A new load-bearing language in an existing repo gets its tools in the same change that adds the language.
 
+## C
+
+The [C templates](../templates/c/) target Clang 21. The formatter uses four spaces, a 100-column limit and `char *name`. It preserves include order because a configuration header can change the declarations in later headers.
+
+`clang-tidy` treats warnings as errors in source files and non-system headers. `cert-err33-c` catches ignored results from functions such as `remove`. The reserved identifier check permits `_POSIX_C_SOURCE`, `_GNU_SOURCE` and `_DEFAULT_SOURCE`.
+
+1. Add `pkgs.clang-tools` to the dev shell.
+2. Copy [`.clang-format`](../templates/c/.clang-format) and [`.clang-tidy`](../templates/c/.clang-tidy) to the repo root.
+3. Use `-isystem` for third-party headers. Exclude generated and vendored files from the file lists.
+4. In `just fmt`, run `clang-format -i` on the C sources and headers.
+5. In `just lint`, run `clang-format --dry-run --Werror` on the same files.
+6. Run `clang-tidy --verify-config` and `clang-tidy -p build` on the C sources in `just lint`. Use the directory that contains `compile_commands.json` instead of `build` if it differs.
+7. Without a compilation database, pass the actual compiler flags after `--`, for example `clang-tidy src/client.c -- -std=c11 -Iinclude`.
+8. For a header-only API, check a C file that includes the public header.
+
 ## Changing this table
 
 A new tool or a swap is a change to this file, with the reason. Adopting a repo or adding a language is where gaps show up. Both are a prompt to ask whether the table needs a new row.

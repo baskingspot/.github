@@ -1,0 +1,31 @@
+---
+Checks: >
+  -*,
+  clang-analyzer-*,
+  bugprone-*,
+  cert-*,
+  misc-*,
+  performance-*,
+  portability-*,
+  readability-*,
+  -bugprone-easily-swappable-parameters,
+  -cert-dcl37-c,
+  -cert-dcl51-cpp,
+  -clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling,
+  -misc-include-cleaner,
+  -misc-no-recursion,
+  -performance-enum-size,
+  -readability-braces-around-statements,
+  -readability-function-cognitive-complexity,
+  -readability-function-size,
+  -readability-identifier-length,
+  -readability-isolate-declaration,
+  -readability-magic-numbers,
+  -readability-math-missing-parentheses,
+  -readability-uppercase-literal-suffix
+HeaderFilterRegex: ".*"
+WarningsAsErrors: "*"
+FormatStyle: file
+# The CERT aliases above duplicate this check without its exceptions.
+CheckOptions:
+  bugprone-reserved-identifier.AllowedIdentifiers: "^_POSIX_C_SOURCE$;^_GNU_SOURCE$;^_DEFAULT_SOURCE$"
