@@ -17,7 +17,7 @@ The rule exists for robots as much as for people. A formatter ends the argument 
 | Language                        | Formatter                          | Linter or checker                    | Comes from                                                   |
 | ------------------------------- | ---------------------------------- | ------------------------------------ | ------------------------------------------------------------ |
 | Zig                             | `ziglint fmt`                      | `ziglint`                            | the flake, `zig` module                                      |
-| Nix                             | `nixfmt`, through `nix fmt`        | `statix`, `deadnix`                  | the flake, `base` module                                     |
+| Nix                             | `nixfmt`, through `nix fmt`        | `nib`                                | the flake, `base` module                                     |
 | Python                          | `ruff format`                      | `ruff check`, and `ty` for types     | `uvx` when a `pyproject.toml` exists, else the flake         |
 | Shell                           | `shfmt`                            | `shellcheck`, always                 | the flake, `shell` module                                    |
 | Nushell                         | `nufmt`                            | none. `nufmt --dry-run` is the check | the flake                                                    |
@@ -50,6 +50,12 @@ Each language has its own module in `baskingspot/nix`: `zig`, `terraform`, `shel
 5. For a load-bearing language with no row, propose one here, or opt out in `AGENTS.md`.
 
 A new load-bearing language in an existing repo gets its tools in the same change that adds the language.
+
+## Nix
+
+The `base` module supplies `nixfmt` and [nib](https://github.com/manic-systems/nib). The [shared lint rules](https://github.com/baskingspot/nix/blob/main/pkgs/nib/nib.toml) apply to the CLI and the language server. `nix fmt` applies safe fixes. A warning without a safe fix still fails the command.
+
+Run `nix fmt -- --ci` in `just lint`. For editor diagnostics, start `nib lsp` from the dev shell. The server calls `nixfmt` for formatting.
 
 ## C
 
