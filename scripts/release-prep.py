@@ -105,11 +105,14 @@ def point_install_at_tag(version: str, repo: str) -> None:
     name = repo.split("/")[1]
     archive = f"https://baskingspot.dev/{name}/v{version}.tar.gz"
     url = re.compile(
-        rf"(?:git\+)?https://github\.com/{re.escape(repo)}(?:[#/][^\s`\"']*)?"
+        rf"(?:git\+)?https://github\.com/{re.escape(repo)}(?![\w.-])(?:[#/][^\s`\"']*)?"
         rf"|https://baskingspot\.dev/{re.escape(name)}/v[0-9]+\.[0-9]+\.[0-9]+(?:\.tar\.gz)?"
     )
-    for relative in ("README.md", "docs/content/_index.md"):
-        path = Path(relative)
+    paths = [Path("README.md"), Path("docs/content/_index.md")]
+    starter = Path("starter").is_dir()
+    if starter:
+        paths.append(Path("skills") / name / "references/start.md")
+    for path in paths:
         try:
             text = path.read_text(encoding="utf-8")
         except FileNotFoundError:
@@ -117,12 +120,24 @@ def point_install_at_tag(version: str, repo: str) -> None:
         lines = []
         changed = False
         for line in text.splitlines(keepends=True):
+            new = line
             if "zig fetch --save" in line:
                 new = url.sub(archive, line)
-                if new != line:
-                    changed = True
-                    line = new
-            lines.append(line)
+            elif starter and line.startswith("curl ") and url.search(line):
+                # GitHub strips the v from the tag in the archive root.
+                prefix = rf"{re.escape(name)}-(?:main|\d+\.\d+\.\d+)/starter\b"
+                if re.search(prefix, line):
+                    new = re.sub(
+                        prefix, f"{name}-{version}/starter", url.sub(archive, line)
+                    )
+            elif starter and line.startswith("nix flake init "):
+                new = re.sub(
+                    rf"github:{re.escape(repo)}(?:/v\d+\.\d+\.\d+)?(?=\s|$)",
+                    f"github:{repo}/v{version}",
+                    line,
+                )
+            changed |= new != line
+            lines.append(new)
         if changed:
             path.write_text("".join(lines), encoding="utf-8")
             print(f"{path}: install names v{version}")

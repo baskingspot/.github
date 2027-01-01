@@ -98,6 +98,47 @@ class Fixture(unittest.TestCase):
         readme = (self.repo / "README.md").read_text(encoding="utf-8")
         self.assertIn("https://baskingspot.dev/raster/v0.1.0.tar.gz", readme)
 
+    def test_starter_tracks_first_and_subsequent_tags(self):
+        self.set_origin("https://github.com/baskingspot/pguana")
+        self.write()
+        (self.repo / "starter").mkdir()
+        paths = [
+            self.repo / p
+            for p in (
+                "README.md",
+                "docs/content/_index.md",
+                "skills/pguana/references/start.md",
+            )
+        ]
+        for path in paths:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(
+                "curl -fsSL https://github.com/baskingspot/pguana/archive/refs/heads/main.tar.gz | tar -xz --strip-components=2 pguana-main/starter\n"
+                "nix flake init -t github:baskingspot/pguana\n"
+                "zig fetch --save git+https://github.com/baskingspot/pguana\n"
+                "nix flake init -t github:baskingspot/pguana-other\n",
+                encoding="utf-8",
+            )
+        for version in ("0.1.0", "0.1.1"):
+            (self.repo / "CHANGELOG.md").write_text(
+                "## [Unreleased]\n\n- fix\n", encoding="utf-8"
+            )
+            subprocess.run(
+                [sys.executable, str(SCRIPT), version],
+                cwd=self.repo,
+                check=True,
+                capture_output=True,
+            )
+            archive = f"https://baskingspot.dev/pguana/v{version}.tar.gz"
+            for path in paths:
+                self.assertEqual(
+                    path.read_text(encoding="utf-8"),
+                    f"curl -fsSL {archive} | tar -xz --strip-components=2 pguana-{version}/starter\n"
+                    f"nix flake init -t github:baskingspot/pguana/v{version}\n"
+                    f"zig fetch --save {archive}\n"
+                    "nix flake init -t github:baskingspot/pguana-other\n",
+                )
+
     def test_rejects_non_github_origin_before_writing(self):
         self.set_origin("https://example.com/github.com/baskingspot/raster")
         self.write()
