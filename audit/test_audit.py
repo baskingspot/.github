@@ -271,6 +271,136 @@ class ChapterListTests(unittest.TestCase):
     def test_a_guide_without_getting_started_is_an_error(self) -> None:
         self.assertEqual(len(self.findings(self.README, "# Parsing\n")), 1)
 
+    def test_a_guide_with_getting_started_as_a_section_is_an_error(self) -> None:
+        guide = self.GUIDE.replace("# Getting started", "## Getting started")
+        self.assertEqual(
+            self.findings(self.README, guide),
+            ["the guide has no `# Getting started` chapter"],
+        )
+
+    def test_a_chapter_written_as_a_section_is_not_a_chapter(self) -> None:
+        guide = self.GUIDE.replace("# Parsing", "## Parsing")
+        findings = self.findings(self.README, guide)
+        self.assertIn(
+            "links `#parsing`, which is a `##` section, not a `#` chapter",
+            " ".join(findings),
+        )
+
+
+class SplitFrontMatterTests(unittest.TestCase):
+    ROOT = '+++\ntitle = "Quickstart"\ntemplate = "quickstart.html"\n+++\n'
+    GUIDE = '+++\ntitle = "Guide"\ntemplate = "index.html"\n+++\n'
+
+    def test_the_split_pages_carry_the_house_title_and_template(self) -> None:
+        self.assertEqual(audit.split_front_matter_findings(self.ROOT, self.GUIDE), [])
+
+    def test_invalid_toml_reports_the_page(self) -> None:
+        for root in ("", self.ROOT.replace("title =", "title ==")):
+            findings = audit.split_front_matter_findings(root, self.GUIDE)
+            self.assertEqual(len(findings), 1)
+            self.assertIn("docs/content/_index.md", findings[0])
+
+    def test_a_wrong_guide_title_is_an_error(self) -> None:
+        guide = self.GUIDE.replace('title = "Guide"', 'title = "Docs"')
+        findings = audit.split_front_matter_findings(self.ROOT, guide)
+        self.assertEqual(len(findings), 1)
+        self.assertIn("docs/content/guide/_index.md", findings[0])
+        self.assertIn("Guide", findings[0])
+
+    def test_a_missing_quickstart_template_is_an_error(self) -> None:
+        root = '+++\ntitle = "Quickstart"\n+++\n'
+        findings = audit.split_front_matter_findings(root, self.GUIDE)
+        self.assertEqual(len(findings), 1)
+        self.assertIn("docs/content/_index.md", findings[0])
+        self.assertIn("quickstart.html", findings[0])
+
+
+class SplitGuideTests(unittest.TestCase):
+    ROOT = (
+        "+++\n"
+        'title = "Quickstart"\n'
+        'template = "quickstart.html"\n'
+        "+++\n\n"
+        "# Build widgets.\n\n"
+        "Run the starter and get a widget.\n\n"
+        "## Install\n\n"
+        "Install it with Zig 0.17.\n\n"
+        "## Run the extension\n\n"
+        "Run it.\n\n"
+        "## Test and stop\n\n"
+        "Test it.\n\n"
+        "Try [parsing](guide/#parsing), [pick a format](guide/#pick-a-format) "
+        "or the [API reference](api/).\n"
+    )
+    GUIDE = (
+        "+++\n"
+        'title = "Guide"\n'
+        'template = "index.html"\n'
+        "+++\n\n"
+        "# Getting started\n\n"
+        "[Run the first widget](../#install) or look up a symbol in the "
+        "[API reference](../api/).\n\n"
+        "# Parsing\n\n"
+        "## Pick a format\n\n"
+        "Text.\n\n"
+        "# Limits\n\n"
+        "Not implemented: none.\n"
+    )
+    README = (
+        "<h1>\n"
+        '  <img src="docs/static/logo.svg" alt="x">\n'
+        "</h1>\n\n"
+        "Build widgets.\n\n"
+        "## What is in it\n\n"
+        "- [Pick a format](https://baskingspot.dev/x/guide/#pick-a-format): two.\n"
+        "- [Parsing](https://baskingspot.dev/x/guide/#parsing): one.\n\n"
+        "## Install\n"
+    )
+
+    def findings(self, readme: str, root: str, guide: str) -> list[str]:
+        return audit.split_guide_findings("x", readme, root, guide)
+
+    def test_a_split_guide_with_selected_headings_is_clean(self) -> None:
+        self.assertEqual(
+            self.findings(self.README, self.ROOT, self.GUIDE),
+            [],
+        )
+
+    def test_a_quickstart_headline_that_differs_from_the_tagline_is_an_error(
+        self,
+    ) -> None:
+        root = self.ROOT.replace("# Build widgets.", "# Build something else.")
+        findings = self.findings(self.README, root, self.GUIDE)
+        self.assertIn("not the tagline", " ".join(findings))
+
+    def test_a_quickstart_without_a_headline_is_an_error(self) -> None:
+        root = self.ROOT.replace("# Build widgets.", "Build widgets.")
+        findings = self.findings(self.README, root, self.GUIDE)
+        self.assertIn("no `#` tagline headline", " ".join(findings))
+
+    def test_a_readme_link_to_nothing_is_an_error(self) -> None:
+        readme = self.README.replace("#parsing", "#parsin")
+        findings = self.findings(readme, self.ROOT, self.GUIDE)
+        self.assertIn("`#parsin`", " ".join(findings))
+
+    def test_a_quickstart_link_to_nothing_is_an_error(self) -> None:
+        root = self.ROOT.replace("guide/#pick-a-format", "guide/#missing")
+        findings = self.findings(self.README, root, self.GUIDE)
+        self.assertIn("docs/content/_index.md", " ".join(findings))
+        self.assertIn("`#missing`", " ".join(findings))
+
+    def test_a_split_guide_with_getting_started_as_a_section_is_an_error(self) -> None:
+        guide = self.GUIDE.replace("# Getting started", "## Getting started")
+        self.assertEqual(
+            self.findings(self.README, self.ROOT, guide),
+            ["the guide has no `# Getting started` chapter"],
+        )
+
+    def test_a_parent_link_to_a_missing_quickstart_heading_is_an_error(self) -> None:
+        guide = self.GUIDE.replace("../#install", "../#install-missing")
+        findings = self.findings(self.README, self.ROOT, guide)
+        self.assertIn("`../#install-missing`", " ".join(findings))
+
 
 class InstallCommandTests(unittest.TestCase):
     def test_a_released_library_installs_through_the_site(self) -> None:
@@ -388,6 +518,12 @@ class ZigVersionTests(unittest.TestCase):
         self.assertEqual(
             audit.last_sentence("It builds with Zig 0.17, e.g. on Linux."),
             "It builds with Zig 0.17, e.g. on Linux.",
+        )
+
+    def test_an_html_tag_after_the_sentence_does_not_hide_it(self) -> None:
+        self.assertEqual(
+            audit.last_sentence("Both shells include Zig 0.17.1.\n\n</details>"),
+            "Both shells include Zig 0.17.1.",
         )
 
     def test_the_manifest_version_is_major_minor(self) -> None:
@@ -668,6 +804,30 @@ class GuideLinkTests(unittest.TestCase):
     def test_github_and_anchor_links_pass(self) -> None:
         text = "See [wire](https://github.com/baskingspot/x/blob/main/e.zig) and [wire](#wire)."
         self.assertEqual(audit.guide_link_findings(text), [])
+
+    def test_a_single_page_guide_cannot_link_to_the_quickstart(self) -> None:
+        findings = audit.guide_link_findings("See [install](../#install).")
+        self.assertEqual(len(findings), 1)
+        self.assertIn("../#install", findings[0])
+
+    def test_a_split_guide_links_to_the_quickstart_and_api_reference(self) -> None:
+        text = (
+            "See [install](../#install), [run](../#run-the-extension), "
+            "and [api](../api/)."
+        )
+        self.assertEqual(
+            audit.guide_link_findings(text, "docs/content/guide/_index.md", split=True),
+            [],
+        )
+
+    def test_a_split_guide_still_cannot_link_repo_files(self) -> None:
+        findings = audit.guide_link_findings(
+            "See [wire](../examples/wire.zig).",
+            "docs/content/guide/_index.md",
+            split=True,
+        )
+        self.assertEqual(len(findings), 1)
+        self.assertIn("../examples/wire.zig", findings[0])
 
 
 class DisclosureTests(unittest.TestCase):

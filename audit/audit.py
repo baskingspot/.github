@@ -21,6 +21,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import tomllib
 import unicodedata
 import urllib.request
 from dataclasses import dataclass, field
@@ -374,6 +375,10 @@ def last_sentence(text: str) -> str:
     if not collapsed:
         return ""
     parts = re.split(r"(?<=[.!?])\s+", collapsed)
+    while parts and re.fullmatch(r"(?:<[^>]+>\s*)+", parts[-1]):
+        parts.pop()
+    if not parts:
+        return ""
     abbreviations = re.compile(r"(?:\b[A-Za-z]\.){2,}$|\b(?:vs|etc)\.$")
     while len(parts) > 1 and abbreviations.search(parts[-2]):
         parts[-2:] = [f"{parts[-2]} {parts[-1]}"]
@@ -1068,6 +1073,70 @@ def headings(text: str, level: int) -> list[str]:
     return found
 
 
+def split_front_matter_findings(root: str, guide: str) -> list[str]:
+    """The titles and templates a split site's two pages carry."""
+    findings: list[str] = []
+    for label, text, title, template in (
+        ("docs/content/_index.md", root, "Quickstart", "quickstart.html"),
+        ("docs/content/guide/_index.md", guide, "Guide", "index.html"),
+    ):
+        match = re.match(r"\A\+\+\+\n(.*?)^\+\+\+$", text, re.MULTILINE | re.DOTALL)
+        if not match:
+            findings.append(f"{label}: no +++ front matter")
+            continue
+        try:
+            fields = tomllib.loads(match[1])
+        except tomllib.TOMLDecodeError as exc:
+            findings.append(f"{label}: invalid front matter: {exc}")
+            continue
+        for key, expected in (("title", title), ("template", template)):
+            if fields.get(key) != expected:
+                findings.append(
+                    f"{label}: {key} is {fields.get(key)!r}, want {expected!r}"
+                )
+    return findings
+
+
+def split_guide_findings(name: str, readme: str, root: str, guide: str) -> list[str]:
+    """Findings for a split guide and the quickstart and README links to it."""
+    chapters = [slug(t) for t in headings(guide, 1)]
+    if "getting-started" not in chapters:
+        return ["the guide has no `# Getting started` chapter"]
+    findings: list[str] = []
+    root_titles = headings(root, 1)
+    tagline = readme_tagline(readme)
+    if not root_titles:
+        findings.append("docs/content/_index.md has no `#` tagline headline")
+    elif tagline and normal(root_titles[0]) != normal(tagline):
+        findings.append(
+            f"docs/content/_index.md: the `#` headline is not the tagline: "
+            f"{root_titles[0]!r}"
+        )
+    anchors = {slug(t) for level in (1, 2, 3) for t in headings(guide, level)}
+    section = readme.split("## What is in it", 1)[-1].split("\n## ", 1)[0]
+    linked = re.findall(rf"baskingspot\.dev/{re.escape(name)}/guide/#([\w-]+)", section)
+    for c in linked:
+        if c not in anchors:
+            findings.append(f"README links `#{c}`, which is not a heading in the guide")
+    root_links = re.findall(
+        rf"\]\((?:https://baskingspot\.dev/{re.escape(name)}/)?guide/#([\w-]+)\)",
+        prose_without_fences(root),
+    )
+    for c in root_links:
+        if c not in anchors:
+            findings.append(
+                f"docs/content/_index.md links `#{c}`, which is not a heading in the guide"
+            )
+    root_anchors = {slug(t) for level in (1, 2, 3) for t in headings(root, level)}
+    for c in re.findall(r"\]\(\.\./#([\w-]+)\)", prose_without_fences(guide)):
+        if c not in root_anchors:
+            findings.append(
+                f"docs/content/guide/_index.md links `../#{c}`, "
+                "which is not a heading on the quickstart"
+            )
+    return findings
+
+
 def chapter_list_findings(name: str, readme: str, guide: str) -> list[str]:
     """Findings where the guide's chapter list, its chapters, and the README disagree."""
     chapters = [slug(t) for t in headings(guide, 1)]
@@ -1080,11 +1149,15 @@ def chapter_list_findings(name: str, readme: str, guide: str) -> list[str]:
     for c in expected:
         if c not in listed:
             findings.append(f"the guide's opening list has no bullet for `#{c}`")
+    sections = {slug(t) for t in headings(guide, 2)}
     for c in listed:
         if c not in expected:
-            findings.append(
-                f"the guide's opening list links `#{c}`, which is not a chapter"
+            reason = (
+                "a `##` section, not a `#` chapter"
+                if c in sections
+                else "not a chapter"
             )
+            findings.append(f"the guide's opening list links `#{c}`, which is {reason}")
     if not findings and listed != expected:
         findings.append("the guide's opening list is not in chapter order")
     anchors = {slug(t) for level in (1, 2, 3) for t in headings(guide, level)}
@@ -1133,14 +1206,27 @@ def slop_link_findings(name: str, text: str) -> list[str]:
 GUIDE_LINK = re.compile(r"\[[^\]]*\]\((\.\./[^)\s]*)\)")
 
 
-def guide_link_findings(text: str) -> list[str]:
-    """A guide link into `../` resolves against the site route, not the repo."""
-    return [
-        f"docs/content/_index.md line {number} links {target}, which resolves "
-        "against the site route; link the file on GitHub by URL"
-        for number, line in enumerate(text.splitlines(), 1)
-        for target in GUIDE_LINK.findall(line)
-    ]
+def guide_link_findings(
+    text: str,
+    path: str = "docs/content/_index.md",
+    *,
+    split: bool = False,
+) -> list[str]:
+    """A guide link into `../` resolves against the site route, not the repo.
+
+    In a split site the guide lives under `/guide/`, so `../#anchor` links the
+    quickstart and `../api/` links the API reference.
+    """
+    findings: list[str] = []
+    for number, line in enumerate(text.splitlines(), 1):
+        for target in GUIDE_LINK.findall(line):
+            if split and target.startswith(("../#", "../api/")):
+                continue
+            findings.append(
+                f"{path} line {number} links {target}, which resolves "
+                "against the site route; link the file on GitHub by URL"
+            )
+    return findings
 
 
 def check_readme(repo: Repo) -> None:
@@ -1165,19 +1251,33 @@ def check_readme(repo: Repo) -> None:
     if repo.name != META_REPO and repo.read("docs/content/_index.md") is not None:
         for finding in readme_heading_findings(readme):
             repo.add("error", "readme", finding)
-        guide = repo.read("docs/content/_index.md") or ""
-        for finding in chapter_list_findings(repo.name, readme, guide):
-            repo.add("error", "readme", finding)
+        root = repo.read("docs/content/_index.md") or ""
+        guide = repo.read("docs/content/guide/_index.md")
+        if guide is not None:
+            for finding in split_front_matter_findings(root, guide):
+                repo.add("error", "docs", finding)
+            for finding in split_guide_findings(repo.name, readme, root, guide):
+                repo.add("error", "readme", finding)
+        else:
+            for finding in chapter_list_findings(repo.name, readme, root):
+                repo.add("error", "readme", finding)
         if repo.read(".github/release.yaml") is None:
             manifest = repo.read("build.zig.zon") or ""
             version = minimum_zig(manifest)
             if version is not None:
-                for finding in zig_version_findings(version, readme, guide):
+                for finding in zig_version_findings(version, readme, root):
                     repo.add("error", "readme", finding)
-        for finding in slop_link_findings("docs/content/_index.md", guide):
+        for finding in slop_link_findings("docs/content/_index.md", root):
             repo.add("error", "docs", finding)
-        for finding in guide_link_findings(guide):
+        for finding in guide_link_findings(root):
             repo.add("error", "docs", finding)
+        if guide is not None:
+            for finding in slop_link_findings("docs/content/guide/_index.md", guide):
+                repo.add("error", "docs", finding)
+            for finding in guide_link_findings(
+                guide, "docs/content/guide/_index.md", split=True
+            ):
+                repo.add("error", "docs", finding)
     dashes = readme.count("\u2014")
     if dashes:
         repo.add(

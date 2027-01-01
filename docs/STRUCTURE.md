@@ -11,14 +11,14 @@ One sentence. It says what the library is and what it covers. It ends with a per
 The same sentence appears in five places. Change all five together.
 
 - `README.md`, under the logo.
-- The first sentence of `docs/content/_index.md`.
+- The tagline in `docs/content/_index.md`: the `#` headline of a split quickstart, or the first sentence of a single-page guide.
 - The first lines of `src/root.zig`.
 - `description` in `docs/config.toml`.
 - The GitHub About text.
 
 ## The README
 
-The README is the front door. It is short, and it links to the guide for everything else. If a section would add a heading that is not in the list below, the text belongs in the guide.
+The README is the front door. It is short, and it links to the docs site for everything else. If a section would add a heading that is not in the list below, the text belongs in the guide.
 
 Sections appear in this order. Each `##` heading is spelled exactly as shown.
 
@@ -33,7 +33,9 @@ Sections appear in this order. Each `##` heading is spelled exactly as shown.
 7. `## License`
 8. `## How it's made`, then the badge.
 
-`## What is in it` mirrors the guide's opening list. It has one linked bullet for each chapter in that list, in the same order and in the chapter's own words. A bullet carries a symbol and a fact. The README may fold the last small chapters into one closing bullet. A library with one namespace per format uses a table of namespace, format, and support instead of bullets.
+On a single-page site, `## What is in it` mirrors the guide's opening list. It has one linked bullet for each chapter in that list, in the same order and in the chapter's own words. A bullet carries a symbol and a fact. The README may fold the last small chapters into one closing bullet. A library with one namespace per format uses a table of namespace, format, and support instead of bullets.
+
+In a split site, `## What is in it` links a selection of the guide's `/guide/#` headings, including `##` sections. It does not need every chapter, and the links need not follow chapter order. Every link names a heading that exists in the guide.
 
 If the guide has a `# Limits` chapter, `## What is in it` ends with a `Not implemented:` list. It has one bullet for each limit that a reader would assume does not exist, each with the symbol or error that says so.
 
@@ -41,7 +43,7 @@ If the guide has a `# Limits` chapter, `## What is in it` ends with a `Not imple
 
 `## Documentation` is a bullet list in this order:
 
-1. The guide.
+1. The quickstart and the guide in a split site, or the guide alone in a single-page site.
 2. The API reference.
 3. `examples/`, when the repo has one.
 4. Repo-specific documents, such as a security policy or a readiness file.
@@ -52,9 +54,26 @@ If the guide has a `# Limits` chapter, `## What is in it` ends with a `Not imple
 
 ## The guide
 
-The guide is one page, `docs/content/_index.md`. The reader finds a topic with Cmd+F. Split it only when one page stops being searchable.
+The default guide is one page, `docs/content/_index.md`. Give the first example its own page when the chapter list gets in the way of the first run. Keep the guide searchable with Cmd+F.
 
-The page has this shape:
+The theme detects `docs/content/guide/_index.md` and adds Quickstart and Guide to the header. No config flag is necessary. Both pages set their title and template in front matter:
+
+- `docs/content/_index.md`: `title = "Quickstart"`, `template = "quickstart.html"`.
+- `docs/content/guide/_index.md`: `title = "Guide"`, `template = "index.html"`.
+
+The quickstart has this shape:
+
+1. The tagline as the `#` headline.
+2. A short paragraph on the outcome: what the reader has after the steps.
+3. `## Install`, with the install command and the Zig versions in its last sentence, as in the README.
+4. The `##` steps to run and test the project.
+5. Contextual links to selected guide sections as `guide/#section`.
+
+The split guide starts with `# Getting started`, then the subject chapters and `# Limits` if necessary. The theme supplies the table of contents. Omit the opening chapter list.
+
+Link to the install step with `../#install` and to the API reference with `../api/`. Keep chapter IDs intact so old bookmarks still reach the guide.
+
+A single-page guide is `docs/content/_index.md`. It has this shape:
 
 1. Front matter with the title.
 2. The tagline, as the first sentence.
@@ -65,7 +84,7 @@ The page has this shape:
 7. The subject chapters.
 8. `# Limits`, when the reader would assume something exists and does not. It is the last chapter.
 
-`# Getting started` has these sections:
+In a single-page guide, `# Getting started` has these sections:
 
 1. `## Install`
 2. `## Import it`
@@ -74,12 +93,12 @@ The page has this shape:
 
 Add a section there when a first-time reader needs it, for example how to wire a test runner. Put the next step after it, not a second `Getting started`.
 
-A guide that has performance claims has a `# Performance` chapter, placed before `# Limits`. It states the headline number, the measured loss, and a link to the evidence. A claim in a README or a guide opening links to it.
+A guide that has performance claims has a `# Performance` chapter, placed before `# Limits`. It states the headline number, the measured loss, and a link to the evidence. A claim in a README, a quickstart, or a guide opening links to it.
 
 ## Headings
 
 - Sentence case. Capitalize the first word and proper names only.
-- `#` is a chapter. `##` is a section. `###` is for parallel variants, such as the client loop and the server loop. Nothing goes deeper.
+- `#` is a chapter, except the tagline headline of a split quickstart. `##` is a section. `###` is for parallel variants, such as the client loop and the server loop. Nothing goes deeper.
 - A chapter title names the subject: `Strict parsing`, `Timekeeping`, `Streaming`.
 - A section title is an imperative phrase when it is a task (`Parse an integer`, `Pick the loss policy`) and a noun phrase when it is a reference (`Event union`).
 - No colons, no numbering, no question marks, no trailing punctuation.
@@ -109,10 +128,11 @@ Each README that sits in `src/` or `examples/` follows the same voice. It does n
 
 ## Checks
 
-`just audit` checks the README and the guide of every repo that has a guide:
+`just audit` checks the README and the docs pages of every repo that has a guide:
 
 - The README's `##` headings are the list above, in order, and none repeats.
-- The guide's opening list has one bullet for each `#` chapter except `Getting started`, in chapter order.
-- Each guide link in the README's `## What is in it` points at a real heading, and the links follow the guide's chapter order. `Limits` needs no bullet, because the `Not implemented:` list carries it.
+- In a single-page guide, `# Getting started` is present and the opening list has one bullet for each `#` chapter except `Getting started`, in chapter order. Each guide link in the README's `## What is in it` points at a real heading, and the links follow the guide's chapter order. `Limits` needs no bullet, because the `Not implemented:` list carries it.
+- In a split site, both pages carry the titles and templates above, and the guide has `# Getting started`. No opening list is required. Each `/guide/#` link in the README's `## What is in it` and each `guide/#` link in the quickstart points at a real heading in the guide, including `##` sections. The README need not list every chapter or keep chapter order.
+- A `../` link in a guide is an error, except in a split guide: `../#anchor` points at a real heading on the quickstart, and `../api/` points at the API reference.
 
 Whether each bullet says what its chapter says is a judgment, and the `docs-librarian` agent reads for it.
