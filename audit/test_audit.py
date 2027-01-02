@@ -2,6 +2,7 @@
 
 import importlib.util
 import sys
+import tempfile
 import unittest
 from datetime import UTC, datetime
 from pathlib import Path
@@ -961,3 +962,118 @@ class SlugTest(unittest.TestCase):
 
     def test_a_non_latin_heading_is_transliterated(self) -> None:
         self.assertEqual("ri-ben", audit.slug("日本"))
+
+
+class PythonPinTests(unittest.TestCase):
+    INFRA = (
+        "[dependency-groups]\n"
+        'dev = ["pytest==9.1.1", "moto[ec2]==5.2.4", '
+        '"ruff==0.17.2", "ty==0.0.91"]\n'
+    )
+
+    def reference(self) -> dict[str, str]:
+        return dict(audit.dev_requirements(self.INFRA))
+
+    def findings(self, text: str, path: str = "bench/pyproject.toml") -> list[str]:
+        return audit.python_pin_findings(self.reference(), path, text)
+
+    def test_infra_reference_normalizes_names_and_extras(self) -> None:
+        self.assertEqual(
+            audit.dev_requirements(self.INFRA),
+            [
+                ("pytest", "==9.1.1"),
+                ("moto", "==5.2.4"),
+                ("ruff", "==0.17.2"),
+                ("ty", "==0.0.91"),
+            ],
+        )
+
+    def test_matching_exact_pins_pass(self) -> None:
+        text = (
+            "[dependency-groups]\n"
+            'dev = ["pytest==9.1.1", "ruff==0.17.2", "ty==0.0.91"]\n'
+        )
+        self.assertEqual(self.findings(text), [])
+
+    def test_extra_tools_and_absent_tools_are_allowed(self) -> None:
+        text = (
+            "[dependency-groups]\n"
+            'dev = ["pytest==9.1.1", "ruff==0.17.2", '
+            '"ty==0.0.91", "matplotlib>=3.11.2"]\n'
+        )
+        self.assertEqual(self.findings(text), [])
+
+    def test_extras_are_ignored_in_the_version_comparison(self) -> None:
+        text = '[dependency-groups]\ndev = ["moto[ec2]==5.2.4"]\n'
+        self.assertEqual(self.findings(text), [])
+        floor = '[dependency-groups]\ndev = ["moto[ec2]>=5.2.4"]\n'
+        self.assertEqual(len(self.findings(floor)), 1)
+
+    def test_a_floor_is_an_error(self) -> None:
+        text = (
+            "[dependency-groups]\n"
+            'dev = ["pytest>=9.2.0", "ruff>=0.17.7", "ty>=1.4.0"]\n'
+        )
+        errors = self.findings(text)
+        self.assertEqual(len(errors), 3)
+        self.assertIn("bench/pyproject.toml: ruff pins >=0.17.7, want ==0.17.2", errors)
+
+    def test_a_different_exact_pin_is_an_error(self) -> None:
+        text = '[dependency-groups]\ndev = ["ruff==0.16.8"]\n'
+        errors = self.findings(text)
+        self.assertEqual(len(errors), 1)
+        self.assertIn("ruff pins ==0.16.8, want ==0.17.2", errors[0])
+
+    def test_an_unpinned_tool_is_an_error(self) -> None:
+        text = '[dependency-groups]\ndev = ["ruff"]\n'
+        errors = self.findings(text)
+        self.assertEqual(len(errors), 1)
+        self.assertIn("pins nothing, want ==0.17.2", errors[0])
+
+    def test_project_dependencies_are_not_checked(self) -> None:
+        text = (
+            "[project]\n"
+            'dependencies = ["pytest>=8"]\n'
+            "[dependency-groups]\n"
+            'dev = ["ruff>=0.15.16", "ty>=0.0.44"]\n'
+        )
+        errors = self.findings(text)
+        self.assertEqual(len(errors), 2)
+        self.assertIn("ruff", errors[0])
+        self.assertIn("ty", errors[1])
+
+    def test_a_project_without_a_dev_group_passes(self) -> None:
+        text = '[project]\nname = "harness"\n'
+        self.assertEqual(self.findings(text), [])
+        self.assertEqual(self.findings("not toml ["), [])
+
+    def test_reference_comes_from_the_given_pins_not_constants(self) -> None:
+        reference = {"ruff": "==1.2.3"}
+        good = '[dependency-groups]\ndev = ["ruff==1.2.3"]\n'
+        bad = '[dependency-groups]\ndev = ["ruff==0.17.2"]\n'
+        self.assertEqual(
+            audit.python_pin_findings(reference, "pyproject.toml", good), []
+        )
+        findings = audit.python_pin_findings(reference, "pyproject.toml", bad)
+        self.assertIn("want ==1.2.3", findings[0])
+
+    def test_check_discovers_non_root_pyproject_files(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            bench = Path(tmp) / "bench" / "pyproject.toml"
+            bench.parent.mkdir()
+            bench.write_text(
+                '[dependency-groups]\ndev = ["ruff>=0.17.7"]\n', encoding="utf-8"
+            )
+            untracked = Path(tmp) / "extra" / "pyproject.toml"
+            untracked.parent.mkdir()
+            untracked.write_text(
+                '[dependency-groups]\ndev = ["ruff>=0.16.8"]\n', encoding="utf-8"
+            )
+            repo = audit.Repo("tls", {}, Path(tmp))
+            with patch.object(
+                audit, "tracked_files", return_value={"bench/pyproject.toml"}
+            ):
+                audit.check_python_pins(repo, self.reference())
+            errors = [f for f in repo.findings if f.check == "python"]
+            self.assertEqual(len(errors), 1)
+            self.assertIn("bench/pyproject.toml", errors[0].message)

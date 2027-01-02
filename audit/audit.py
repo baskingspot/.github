@@ -134,6 +134,11 @@ def run(*args: str, cwd: Path | None = None, check: bool = True) -> str:
     return result.stdout
 
 
+def tracked_files(repo: Repo) -> set[str]:
+    """Every file tracked at HEAD in the repo clone."""
+    return set(run("git", "-C", str(repo.path), "ls-files", check=False).splitlines())
+
+
 def gh_json(path: str) -> Any:
     return json.loads(run("gh", "api", "--paginate", path) or "null")
 
@@ -583,6 +588,63 @@ def check_dependencies(repo: Repo) -> None:
             zon.read_text(encoding="utf-8", errors="replace")
         ):
             repo.add("error", "deps", f"{zon.relative_to(repo.path)}: {error}")
+
+
+REQUIREMENT = re.compile(r"^\s*([A-Za-z0-9][A-Za-z0-9._-]*)(?:\[[^\]]*\])?\s*(.*?)\s*$")
+
+
+def dev_requirements(text: str) -> list[tuple[str, str]]:
+    """Normalized package name and specifier for each pyproject dev group pin."""
+    try:
+        data = tomllib.loads(text)
+    except tomllib.TOMLDecodeError:
+        return []
+    groups = data.get("dependency-groups")
+    if not isinstance(groups, dict):
+        return []
+    dev = groups.get("dev")
+    if not isinstance(dev, list):
+        return []
+    requirements: list[tuple[str, str]] = []
+    for item in dev:
+        if not isinstance(item, str):
+            continue
+        match = REQUIREMENT.match(item)
+        if match is None:
+            continue
+        name = re.sub(r"[-_.]+", "-", match.group(1)).lower()
+        spec = re.sub(r"\s+", "", match.group(2).split(";", 1)[0])
+        requirements.append((name, spec))
+    return requirements
+
+
+def python_pin_findings(reference: dict[str, str], path: str, text: str) -> list[str]:
+    """Findings for dev-group pins that disagree with infra's exact pins."""
+    findings: list[str] = []
+    for name, spec in dev_requirements(text):
+        want = reference.get(name)
+        if want is None or spec == want:
+            continue
+        findings.append(f"{path}: {name} pins {spec or 'nothing'}, want {want}")
+    return findings
+
+
+def check_python_pins(repo: Repo, reference: dict[str, str]) -> None:
+    """Every tracked pyproject.toml dev group agrees with infra's exact pins."""
+    if not reference:
+        return
+    for rel in sorted(
+        path for path in tracked_files(repo) if path.endswith("pyproject.toml")
+    ):
+        file = repo.path / rel
+        if not file.is_file():
+            continue
+        for finding in python_pin_findings(
+            reference,
+            rel,
+            file.read_text(encoding="utf-8", errors="replace"),
+        ):
+            repo.add("error", "python", finding)
 
 
 # Permissions each shared release workflow needs on the caller job. GitHub
@@ -1260,9 +1322,7 @@ def file_link_findings(
 
 def check_file_links(repo: Repo) -> None:
     """README and guide file links point at a path tracked at HEAD."""
-    tracked = set(
-        run("git", "-C", str(repo.path), "ls-files", check=False).splitlines()
-    )
+    tracked = tracked_files(repo)
     if not tracked:
         return
     for rel in (
@@ -1709,6 +1769,15 @@ def main() -> int:
         site = repos.get("site") or Repo("site", metas["site"], clone("site", scratch))
         roster = json.loads(site.read("sites.json") or "{}").get("sites", {})
         router = site.read("router/wrangler.jsonc")
+        # `infra` owns the Python tool pins, even for a one-repo run.
+        infra = repos.get("infra")
+        if infra is None and "infra" in metas:
+            infra = Repo("infra", metas["infra"], clone("infra", scratch))
+        python_pins = (
+            dict(dev_requirements(infra.read("pyproject.toml") or ""))
+            if infra is not None
+            else {}
+        )
         for repo in repos.values():
             check_metadata(repo, roster)
             check_files(repo)
@@ -1719,6 +1788,7 @@ def main() -> int:
             check_release_caller(repo)
             check_release_permissions(repo)
             check_dependencies(repo)
+            check_python_pins(repo, python_pins)
             check_layering(repo)
             check_readme(repo)
             check_file_links(repo)
