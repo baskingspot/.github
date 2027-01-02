@@ -1351,10 +1351,15 @@ path = args[-1]
 if path.startswith("repos/baskingspot/gh-actions/tags"):
     out([{"name": "v1.0.0", "commit": {"sha": "a" * 40}}])
 elif path.startswith("orgs/baskingspot/repos"):
-    out([
+    repos = [
         {"name": ".github", "archived": False, "fork": False, "private": False},
         {"name": "site", "archived": False, "fork": False, "private": False},
-    ])
+    ]
+    if "type=all" in path:
+        repos.append(
+            {"name": "secret-repo", "archived": False, "fork": False, "private": True}
+        )
+    out(repos)
 elif path == "orgs/baskingspot":
     out({"description": __BIO__, "blog": "https://baskingspot.dev"})
 elif path.startswith("repos/baskingspot/.github/releases"):
@@ -1511,3 +1516,10 @@ class PublicModeTests(unittest.TestCase):
         repo.add("error", "tooling", "error")
         with patch("sys.stdout", io.StringIO()):
             self.assertEqual(audit.report({"x": repo}, [], []), 1)
+
+    def test_clone_uses_https_for_hosted_runners(self) -> None:
+        with patch.object(audit, "run", return_value="") as run:
+            audit.clone("demo", Path("/tmp/out"))
+        args = run.call_args.args
+        self.assertIn("https://github.com/baskingspot/demo.git", args)
+        self.assertFalse(any("git@" in arg or arg.startswith("ssh://") for arg in args))

@@ -18,6 +18,7 @@ import sys
 from typing import Any
 
 TITLE = "audit: weekly findings"
+BOT_LOGIN = "github-actions[bot]"
 FAILED_BODY = "The weekly org audit failed. See [the workflow run]({url}).\n"
 CLEAN_BODY = "The weekly org audit passed.\n"
 
@@ -44,7 +45,11 @@ def find_issue(repo: str) -> dict[str, Any] | None:
     while True:
         batch = gh_api("GET", f"repos/{repo}/issues?state=all&per_page=100&page={page}")
         for issue in batch:
-            if issue.get("title") == TITLE and "pull_request" not in issue:
+            if (
+                issue.get("title") == TITLE
+                and "pull_request" not in issue
+                and (issue.get("user") or {}).get("login") == BOT_LOGIN
+            ):
                 return issue
         if len(batch) < 100:
             return None
@@ -56,7 +61,16 @@ def run(repo: str, result: str, run_url: str) -> str:
     if result == "failure":
         body = FAILED_BODY.format(url=run_url)
         if issue is None:
-            gh_api("POST", f"repos/{repo}/issues", {"title": TITLE, "body": body})
+            gh_api(
+                "POST",
+                f"repos/{repo}/issues",
+                {
+                    "title": TITLE,
+                    "body": body,
+                    "type": "Task",
+                    "labels": ["priority:next"],
+                },
+            )
             return "created"
         gh_api(
             "PATCH",

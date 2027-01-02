@@ -79,7 +79,14 @@ class ReportAuditTest(unittest.TestCase):
     def test_failure_creates_one_issue_with_only_the_run_link(self) -> None:
         completed, calls = self.invoke(
             "failure",
-            [{"title": "audit: weekly findings", "number": 1, "pull_request": {}}],
+            [
+                {
+                    "title": "audit: weekly findings",
+                    "number": 1,
+                    "pull_request": {},
+                    "user": {"login": "github-actions[bot]"},
+                }
+            ],
         )
         self.assertEqual(completed.returncode, 0, completed.stderr)
         self.assertIn("created", completed.stdout)
@@ -88,16 +95,41 @@ class ReportAuditTest(unittest.TestCase):
         self.assertEqual(len(post), 1)
         body = json.loads(post[0]["body"])
         self.assertEqual(body["title"], "audit: weekly findings")
+        self.assertEqual(body["type"], "Task")
+        self.assertEqual(body["labels"], ["priority:next"])
         self.assertEqual(
             body["body"],
             "The weekly org audit failed. "
             "See [the workflow run](https://github.com/o/r/actions/runs/9).\n",
         )
 
+    def test_a_human_issue_with_the_same_title_is_not_touched(self) -> None:
+        human = {
+            "title": "audit: weekly findings",
+            "number": 2,
+            "state": "open",
+            "user": {"login": "mattrobenolt"},
+        }
+        completed, calls = self.invoke("failure", [human])
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        self.assertIn("created", completed.stdout)
+        self.assertEqual([call["args"][2] for call in calls], ["GET", "POST"])
+        completed, calls = self.invoke("success", [human])
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        self.assertIn("no open issue", completed.stdout)
+        self.assertEqual([call["args"][2] for call in calls], ["GET"])
+
     def test_failure_reopens_and_updates_an_existing_issue(self) -> None:
         completed, calls = self.invoke(
             "failure",
-            [{"title": "audit: weekly findings", "number": 4, "state": "closed"}],
+            [
+                {
+                    "title": "audit: weekly findings",
+                    "number": 4,
+                    "state": "closed",
+                    "user": {"login": "github-actions[bot]"},
+                }
+            ],
         )
         self.assertEqual(completed.returncode, 0, completed.stderr)
         self.assertIn("updated", completed.stdout)
@@ -110,7 +142,14 @@ class ReportAuditTest(unittest.TestCase):
     def test_success_closes_an_open_issue_without_publishing_logs(self) -> None:
         completed, calls = self.invoke(
             "success",
-            [{"title": "audit: weekly findings", "number": 4, "state": "open"}],
+            [
+                {
+                    "title": "audit: weekly findings",
+                    "number": 4,
+                    "state": "open",
+                    "user": {"login": "github-actions[bot]"},
+                }
+            ],
         )
         self.assertEqual(completed.returncode, 0, completed.stderr)
         self.assertIn("closed", completed.stdout)
@@ -123,7 +162,14 @@ class ReportAuditTest(unittest.TestCase):
     def test_success_ignores_a_closed_or_missing_issue(self) -> None:
         for issues in (
             [],
-            [{"title": "audit: weekly findings", "number": 4, "state": "closed"}],
+            [
+                {
+                    "title": "audit: weekly findings",
+                    "number": 4,
+                    "state": "closed",
+                    "user": {"login": "github-actions[bot]"},
+                }
+            ],
         ):
             completed, calls = self.invoke("success", issues)
             self.assertEqual(completed.returncode, 0, completed.stderr)
