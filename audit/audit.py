@@ -1204,6 +1204,77 @@ def slop_link_findings(name: str, text: str) -> list[str]:
 
 
 GUIDE_LINK = re.compile(r"\[[^\]]*\]\((\.\./[^)\s]*)\)")
+LINK_TARGET = re.compile(r"\[[^\]]*\]\(([^)\s]+)\)")
+
+
+def tracked_path(target: str, tracked: set[str]) -> bool:
+    """True when a path names a tracked file or a directory holding one."""
+    normalized = posixpath.normpath(target)
+    if normalized in (".", "..") or normalized.startswith("../"):
+        return False
+    return normalized in tracked or any(
+        item.startswith(normalized.rstrip("/") + "/") for item in tracked
+    )
+
+
+def file_link_findings(
+    name: str,
+    path: str,
+    text: str,
+    tracked: set[str],
+) -> list[str]:
+    """README relative links and GitHub main file URLs name a tracked path."""
+    findings: list[str] = []
+    github = re.compile(
+        rf"https://github\.com/baskingspot/{re.escape(name)}/"
+        r"(?:blob|tree)/main/[^)\s\"'<>#?]+"
+    )
+    fenced = False
+    for number, line in enumerate(text.splitlines(), 1):
+        if line.lstrip().startswith("```"):
+            fenced = not fenced
+            continue
+        if fenced:
+            continue
+        line = re.sub(r"`[^`]*`", "", line)
+        targets: list[tuple[str, str]] = []
+        if path == "README.md":
+            for target in LINK_TARGET.findall(line):
+                target = target.strip("<>")
+                if target.startswith(("#", "/", "//")) or re.match(
+                    r"[a-zA-Z][a-zA-Z0-9+.-]*:", target
+                ):
+                    continue
+                target_path = target.split("#", 1)[0].split("?", 1)[0]
+                targets.append((target, target_path))
+        for match in github.finditer(line):
+            url = match.group(0)
+            targets.append((url, url.split("/main/", 1)[1]))
+        for display, target in targets:
+            if not tracked_path(target, tracked):
+                findings.append(
+                    f"{path} line {number} links {display}, which is not a tracked file"
+                )
+    return findings
+
+
+def check_file_links(repo: Repo) -> None:
+    """README and guide file links point at a path tracked at HEAD."""
+    tracked = set(
+        run("git", "-C", str(repo.path), "ls-files", check=False).splitlines()
+    )
+    if not tracked:
+        return
+    for rel in (
+        "README.md",
+        "docs/content/_index.md",
+        "docs/content/guide/_index.md",
+    ):
+        text = repo.read(rel)
+        if text is None:
+            continue
+        for finding in file_link_findings(repo.name, rel, text, tracked):
+            repo.add("error", "docs", finding)
 
 
 def guide_link_findings(
@@ -1650,6 +1721,7 @@ def main() -> int:
             check_dependencies(repo)
             check_layering(repo)
             check_readme(repo)
+            check_file_links(repo)
             check_brand(repo, scratch)
             check_site(repo, roster, router)
             check_docker(repo)

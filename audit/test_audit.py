@@ -830,6 +830,93 @@ class GuideLinkTests(unittest.TestCase):
         self.assertIn("../examples/wire.zig", findings[0])
 
 
+class FileLinkTests(unittest.TestCase):
+    TRACKED = (
+        "LICENSE",
+        "examples/README.md",
+        "docs/research/bench.md",
+        "docs/content/_index.md",
+    )
+
+    def findings(
+        self,
+        text: str,
+        *,
+        name: str = "x",
+        path: str = "README.md",
+        tracked: set[str] | None = None,
+    ) -> list[str]:
+        return audit.file_link_findings(
+            name, path, text, set(self.TRACKED) if tracked is None else tracked
+        )
+
+    def test_readme_relative_files_and_directories_pass(self) -> None:
+        text = (
+            "[license](LICENSE)\n"
+            "[examples](examples/)\n"
+            "[evidence](docs/research/bench.md)\n"
+            "[research](docs/research/)\n"
+            "[wire](docs/content/_index.md#wire-format)\n"
+        )
+        self.assertEqual(self.findings(text), [])
+
+    def test_readme_relative_link_to_unknown_file_is_an_error(self) -> None:
+        findings = self.findings("See [notes](docs/notes.md).\n")
+        self.assertEqual(len(findings), 1)
+        self.assertIn("README.md line 1", findings[0])
+        self.assertIn("not a tracked file", findings[0])
+
+    def test_readme_relative_link_outside_the_repo_is_an_error(self) -> None:
+        findings = self.findings("See [x](../outside.md).\n")
+        self.assertEqual(len(findings), 1)
+        self.assertIn("not a tracked file", findings[0])
+
+    def test_external_anchor_and_absolute_links_are_ignored(self) -> None:
+        text = (
+            "[site](https://baskingspot.dev/x/#install)\n"
+            "[anchor](#install)\n"
+            "[root](/style.css)\n"
+            "[mail](mailto:a@b)\n"
+        )
+        self.assertEqual(self.findings(text), [])
+
+    def test_links_in_code_fences_and_inline_code_are_ignored(self) -> None:
+        text = "Use `[x](missing.md)`.\n\n```md\n[y](missing.md)\n```\n"
+        self.assertEqual(self.findings(text), [])
+
+    def test_github_blob_and_tree_links_to_this_repo_pass(self) -> None:
+        text = (
+            "[bench](https://github.com/baskingspot/x/blob/main/"
+            "docs/research/bench.md)\n"
+            "[examples](https://github.com/baskingspot/x/tree/main/examples/)\n"
+            "[line](https://github.com/baskingspot/x/blob/main/LICENSE#L1-L2)\n"
+        )
+        self.assertEqual(self.findings(text), [])
+
+    def test_github_main_link_to_unknown_path_is_an_error(self) -> None:
+        text = "[x](https://github.com/baskingspot/x/blob/main/missing.md)\n"
+        findings = self.findings(text)
+        self.assertEqual(len(findings), 1)
+        self.assertIn("not a tracked file", findings[0])
+
+    def test_other_repo_and_non_main_refs_are_ignored(self) -> None:
+        text = (
+            "[ai](https://github.com/baskingspot/.github/blob/main/docs/AI.md)\n"
+            "[old](https://github.com/baskingspot/x/blob/abc123/old.md)\n"
+        )
+        self.assertEqual(self.findings(text), [])
+
+    def test_guide_github_main_links_are_checked(self) -> None:
+        text = "[wire](https://github.com/baskingspot/x/blob/main/examples/README.md)\n"
+        self.assertEqual(self.findings(text, path="docs/content/_index.md"), [])
+        findings = self.findings(
+            "[wire](https://github.com/baskingspot/x/blob/main/nope.zig)\n",
+            path="docs/content/_index.md",
+        )
+        self.assertEqual(len(findings), 1)
+        self.assertIn("docs/content/_index.md line 1", findings[0])
+
+
 class DisclosureTests(unittest.TestCase):
     def test_another_authors_byline_is_recognised(self) -> None:
         text = "MIT License\n\nCopyright (c) 2025 Tim Culverhouse\n"
