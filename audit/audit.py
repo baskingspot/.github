@@ -1067,6 +1067,99 @@ def check_justfile(repo: Repo) -> None:
     )
     if fmt.returncode != 0:
         repo.add("error", "justfile", "`just --fmt --check` fails")
+    for finding in lint_tool_findings(repo.name, tracked_files(repo), table):
+        repo.add("warn", "tooling", finding)
+
+
+LINT_IGNORED_PATHS = (
+    "docs/slop/",
+    "docs/research/",
+    "vendor/",
+    "corpus/",
+    "tests/fixtures/",
+)
+DOC_FORMAT_EXTS = (".md", ".json", ".jsonc", ".toml", ".yml", ".yaml", ".css")
+
+
+def lint_tool_findings(
+    name: str, tracked: set[str], recipes: dict[str, Any]
+) -> list[str]:
+    """Findings for sanctioned TOOLING.md tools missing from the lint closure."""
+    if "lint" not in recipes:
+        return []
+    closure = ["lint"]
+    index = 0
+    while index < len(closure):
+        recipe = recipes.get(closure[index]) or {}
+        index += 1
+        for dependency in recipe.get("dependencies") or []:
+            if isinstance(dependency, dict):
+                target = dependency.get("recipe")
+                if isinstance(target, str) and target not in closure:
+                    closure.append(target)
+
+    def flatten(node: Any) -> str:
+        if isinstance(node, str):
+            return node
+        if isinstance(node, list):
+            return "".join(flatten(item) for item in node)
+        return ""
+
+    lines: list[str] = []
+    for recipe in closure:
+        for line in recipes.get(recipe, {}).get("body") or []:
+            for part in flatten(line).splitlines():
+                text = part.strip()
+                if text and not text.startswith("#"):
+                    lines.append(text)
+    body = "\n".join(lines)
+    zig = "build.zig" in tracked or "build.zig.zon" in tracked
+    python = any(posixpath.basename(path) == "pyproject.toml" for path in tracked)
+    shell = any(
+        path.endswith(".sh") and not path.startswith(LINT_IGNORED_PATHS)
+        for path in tracked
+    )
+    terraform = any(path.endswith(".tf") for path in tracked)
+    actions = any(
+        path.startswith(".github/workflows/") and path.endswith((".yml", ".yaml"))
+        for path in tracked
+    )
+    docs = any(path.endswith(DOC_FORMAT_EXTS) for path in tracked)
+    rules = (
+        (zig, "Zig", "ziglint", r"\bziglint\b(?!\s+fmt\b)"),
+        (zig, "Zig", "ziglint fmt", r"\bziglint\s+fmt\b|\bzig\s+fmt\b"),
+        ("flake.nix" in tracked, "Nix", "nix fmt", r"\bnix\s+fmt\b"),
+        (python, "Python", "ruff check", r"\bruff\s+check\b"),
+        (python, "Python", "ruff format", r"\bruff\s+format\b"),
+        (python, "Python", "ty", r"\bty\b"),
+        (shell, "Shell", "shellcheck", r"\bshellcheck\b"),
+        (shell, "Shell", "shfmt", r"\bshfmt\b"),
+        (terraform, "Terraform", "tofu fmt", r"\btofu\s+fmt\b"),
+        (terraform, "Terraform", "tflint", r"\btflint\b"),
+        (actions, "GitHub Actions", "actionlint", r"\bactionlint\b"),
+        (actions, "GitHub Actions", "zizmor", r"\bzizmor\b"),
+        (docs, "docs and config", "oxfmt", r"\boxfmt\b"),
+        (
+            "justfile" in tracked,
+            "justfile",
+            "just fmt check",
+            r"\bjust\b[^\n]*--fmt[^\n]*--check|\bjust\b[^\n]*--check[^\n]*--fmt",
+        ),
+        (
+            any(path.endswith(".nu") for path in tracked),
+            "Nushell",
+            "nufmt",
+            r"\bnufmt\b",
+        ),
+    )
+    findings: list[str] = []
+    for applies, language, tool, pattern in rules:
+        # ziglint runs itself from source in `zig build test`.
+        if name == "ziglint" and tool == "ziglint":
+            continue
+        if applies and not re.search(pattern, body):
+            findings.append(f"just lint does not run {tool} for {language}")
+    return findings
 
 
 def check_workflows(repo: Repo, release: tuple[str, str]) -> None:

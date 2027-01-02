@@ -1163,3 +1163,164 @@ class PythonPinTests(unittest.TestCase):
             errors = [f.message for f in repo.findings if f.check == "python"]
             self.assertEqual(len(errors), 1)
             self.assertIn("bench/pyproject.toml", errors[0])
+
+
+class LintToolTests(unittest.TestCase):
+    def recipes(
+        self, body: list[str], dependencies: list[tuple[str, list[str]]] | None = None
+    ) -> dict[str, Any]:
+        recipes: dict[str, Any] = {
+            "lint": {
+                "body": [[line] for line in body],
+                "dependencies": [{"recipe": name} for name, _ in dependencies or []],
+            }
+        }
+        for name, lines in dependencies or []:
+            recipes[name] = {
+                "body": [[line] for line in lines],
+                "dependencies": [],
+            }
+        return recipes
+
+    def findings(
+        self,
+        tracked: set[str],
+        body: list[str],
+        dependencies: list[tuple[str, list[str]]] | None = None,
+        name: str = "x",
+    ) -> list[str]:
+        return audit.lint_tool_findings(name, tracked, self.recipes(body, dependencies))
+
+    def test_a_matching_lint_closure_is_clean(self) -> None:
+        tracked = {
+            "build.zig",
+            "flake.nix",
+            "pyproject.toml",
+            "scripts/run.sh",
+            "infra/main.tf",
+            ".github/workflows/ci.yml",
+            "README.md",
+            "justfile",
+        }
+        body = [
+            "ziglint",
+            "ziglint fmt --check src build.zig",
+            "nix fmt -- --ci",
+            "ruff check",
+            "ruff format --check",
+            "ty check",
+            "shellcheck scripts/run.sh",
+            "shfmt -d scripts/run.sh",
+            "tofu fmt -check",
+            "tflint",
+            "actionlint",
+            "zizmor .",
+            "oxfmt --check README.md",
+            "just --fmt --check",
+        ]
+        self.assertEqual(self.findings(tracked, body), [])
+
+    def test_dependency_closure_supplies_tools(self) -> None:
+        tracked = {"flake.nix", "scripts/run.sh"}
+        findings = self.findings(
+            tracked,
+            ["just other/lint"],
+            [
+                (
+                    "lint-sh",
+                    [
+                        "shellcheck scripts/run.sh",
+                        "shfmt -d scripts/run.sh",
+                        "nix fmt -- --ci",
+                    ],
+                )
+            ],
+        )
+        self.assertEqual(findings, [])
+
+    def test_zig_requires_the_linter_separately_from_the_formatter(self) -> None:
+        findings = self.findings({"build.zig"}, ["ziglint fmt --check build.zig"])
+        self.assertEqual(findings, ["just lint does not run ziglint for Zig"])
+        self.assertEqual(
+            self.findings({"build.zig"}, ["zig fmt --check build.zig"]),
+            ["just lint does not run ziglint for Zig"],
+        )
+        self.assertEqual(
+            self.findings({"build.zig"}, ["ziglint"]),
+            ["just lint does not run ziglint fmt for Zig"],
+        )
+
+    def test_ziglint_self_test_is_not_reported(self) -> None:
+        self.assertEqual(
+            self.findings(
+                {"build.zig"},
+                ["baskingspot-lint src", "zig fmt --check src"],
+                name="ziglint",
+            ),
+            [],
+        )
+
+    def test_python_manifest_requires_ruff_and_ty(self) -> None:
+        findings = self.findings({"bench/pyproject.toml"}, ["oxfmt --check"])
+        self.assertEqual(
+            findings,
+            [
+                "just lint does not run ruff check for Python",
+                "just lint does not run ruff format for Python",
+                "just lint does not run ty for Python",
+            ],
+        )
+
+    def test_shell_ignores_historical_evidence_and_fixtures(self) -> None:
+        for path in (
+            "docs/slop/results/run.sh",
+            "docs/research/capture/run.sh",
+            "vendor/lib/run.sh",
+            "corpus/gen/run.sh",
+            "tests/fixtures/make.sh",
+        ):
+            self.assertEqual(self.findings({path}, []), [], path)
+        findings = self.findings({"scripts/run.sh"}, [])
+        self.assertEqual(
+            findings,
+            [
+                "just lint does not run shellcheck for Shell",
+                "just lint does not run shfmt for Shell",
+            ],
+        )
+
+    def test_comments_do_not_satisfy_a_tool_check(self) -> None:
+        findings = self.findings(
+            {"scripts/run.sh"}, ["# shellcheck disable=SC2046", "echo ok"]
+        )
+        self.assertIn("just lint does not run shellcheck for Shell", findings)
+
+    def test_terraform_actions_docs_and_nushell_rules(self) -> None:
+        self.assertEqual(
+            self.findings({"infra/main.tf"}, ["tofu fmt -check"]),
+            ["just lint does not run tflint for Terraform"],
+        )
+        self.assertEqual(
+            self.findings({".github/workflows/ci.yml"}, ["oxfmt --check"]),
+            [
+                "just lint does not run actionlint for GitHub Actions",
+                "just lint does not run zizmor for GitHub Actions",
+            ],
+        )
+        self.assertEqual(
+            self.findings({"README.md"}, []),
+            ["just lint does not run oxfmt for docs and config"],
+        )
+        self.assertEqual(
+            self.findings({"scripts/setup.nu"}, []),
+            ["just lint does not run nufmt for Nushell"],
+        )
+
+    def test_just_fmt_check_accepts_either_flag_order(self) -> None:
+        self.assertEqual(
+            self.findings(
+                {"justfile"}, ["just --check --fmt --unstable --justfile {}"]
+            ),
+            [],
+        )
+        self.assertEqual(self.findings({"justfile"}, ["just --fmt --check"]), [])
