@@ -1,0 +1,62 @@
+name: audit
+
+# Weekly read-only org audit. Public mode uses only public repo reads and skips
+# admin settings and grants, so it runs on github.token. The report job owns
+# issues: write and publishes only a fixed message and the run link.
+on:
+  workflow_dispatch:
+  schedule:
+    # Monday 06:23 UTC, half an hour after labels at 05:53.
+    - cron: "23 6 * * 1"
+
+permissions: {}
+
+concurrency:
+  group: audit
+  cancel-in-progress: false
+
+jobs:
+  audit:
+    runs-on: ubuntu-26.04
+    permissions:
+      contents: read
+    steps:
+      - name: Check out the audit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+      - name: Install Nix
+        uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
+        with:
+          install_url: https://releases.nixos.org/nix/nix-2.35.3/install
+      - name: Run the public audit
+        run: nix develop --command python3 audit/audit.py --public
+        env:
+          GH_TOKEN: ${{ github.token }}
+
+  report:
+    name: report
+    needs: audit
+    if: always() && (needs.audit.result == 'success' || needs.audit.result == 'failure')
+    runs-on: ubuntu-26.04
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - name: Check out the report script
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+      - name: Open or close the audit issue
+        run: |
+          python3 audit/report_audit.py \
+            --repo "${REPO}" \
+            --result "${RESULT}" \
+            --run-url "${RUN_URL}"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RESULT: ${{ needs.audit.result }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}

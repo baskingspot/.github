@@ -177,7 +177,9 @@ def latest_release() -> tuple[str, str]:
     return newest
 
 
-def check_metadata(repo: Repo, roster: dict[str, dict[str, str]]) -> None:
+def check_metadata(
+    repo: Repo, roster: dict[str, dict[str, str]], *, public: bool = False
+) -> None:
     meta = repo.meta
     description = str(meta.get("description") or "")
     topics = meta.get("topics") or []
@@ -218,7 +220,8 @@ def check_metadata(repo: Repo, roster: dict[str, dict[str, str]]) -> None:
             "license",
             f"GitHub does not detect a license the org uses: {', '.join(LICENSES)}",
         )
-    check_settings(repo)
+    if not public:
+        check_settings(repo)
     check_labels(repo)
     check_social(repo)
 
@@ -1715,32 +1718,35 @@ def check_docker(repo: Repo) -> None:
         repo.add("error", "docker", "the lint recipe does not run hadolint")
 
 
-def check_org(site: Repo | None, repos: dict[str, Repo]) -> list[Finding]:
+def check_org(
+    site: Repo | None, repos: dict[str, Repo], *, public: bool = False
+) -> list[Finding]:
     findings: list[Finding] = []
-    org_drift = repo_settings.diff(
-        repo_settings.want_org(), repo_settings.read_org(repo_settings.GhApi())
-    )
-    for drift in org_drift:
-        findings.append(
-            Finding(
-                "error",
-                "(org)",
-                "settings",
-                f"{drift}. `just settings --apply` fixes it",
-            )
+    if not public:
+        org_drift = repo_settings.diff(
+            repo_settings.want_org(), repo_settings.read_org(repo_settings.GhApi())
         )
-    # A repo that ships a program needs both App grants, or its release fails
-    # after the notes promise an install command.
-    for key, names in repo_settings.missing_grants(repo_settings.GhApi()).items():
-        findings.append(
-            Finding(
-                "error",
-                "(org)",
-                "settings",
-                f"grants.{key} does not reach {', '.join(names)}. "
-                "`just settings --apply` fixes it",
+        for drift in org_drift:
+            findings.append(
+                Finding(
+                    "error",
+                    "(org)",
+                    "settings",
+                    f"{drift}. `just settings --apply` fixes it",
+                )
             )
-        )
+        # A repo that ships a program needs both App grants, or its release fails
+        # after the notes promise an install command.
+        for key, names in repo_settings.missing_grants(repo_settings.GhApi()).items():
+            findings.append(
+                Finding(
+                    "error",
+                    "(org)",
+                    "settings",
+                    f"grants.{key} does not reach {', '.join(names)}. "
+                    "`just settings --apply` fixes it",
+                )
+            )
     org = json.loads(run("gh", "api", f"orgs/{ORG}"))
     if org.get("description") != BIO:
         findings.append(
@@ -1901,11 +1907,17 @@ def exempt_finding(name: str, detail: dict[str, Any], now: datetime) -> Finding 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--repo", help="audit one repo, by name")
+    parser.add_argument(
+        "--public",
+        action="store_true",
+        help="skip admin-only settings and grants checks and list public repos only",
+    )
     args = parser.parse_args()
     release = latest_release()
     with tempfile.TemporaryDirectory(prefix="baskingspot-audit-") as tmp:
         scratch = Path(tmp)
-        listing = gh_json(f"orgs/{ORG}/repos?type=all&per_page=100")
+        kind = "public" if args.public else "all"
+        listing = gh_json(f"orgs/{ORG}/repos?type={kind}&per_page=100")
         metas = {
             m["name"]: m
             for m in listing
@@ -1936,7 +1948,7 @@ def main() -> int:
             infra.read("pyproject.toml") if infra is not None else None
         )
         for repo in repos.values():
-            check_metadata(repo, roster)
+            check_metadata(repo, roster, public=args.public)
             check_files(repo)
             check_flake(repo)
             check_justfile(repo)
@@ -1952,7 +1964,16 @@ def main() -> int:
             check_brand(repo, scratch)
             check_site(repo, roster, router)
             check_docker(repo)
-        org = ([] if args.repo else check_org(site, repos)) + staged
+        org = ([] if args.repo else check_org(site, repos, public=args.public)) + staged
+        if args.public:
+            org.append(
+                Finding(
+                    "info",
+                    "(org)",
+                    "settings",
+                    "public mode skips repo settings, org settings, and grants checks",
+                )
+            )
         org.extend(
             Finding("error", "(org)", "python", error) for error in reference_errors
         )

@@ -1,6 +1,10 @@
 """Tests for the pure parts of audit.py."""
 
 import importlib.util
+import io
+import json
+import os
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -1324,3 +1328,186 @@ class LintToolTests(unittest.TestCase):
             [],
         )
         self.assertEqual(self.findings({"justfile"}, ["just --fmt --check"]), [])
+
+
+FAKE_GH = """#!__PY__
+import json
+import os
+import sys
+from pathlib import Path
+
+args = sys.argv[1:]
+with Path(os.environ["MOCK_GH_LOG"]).open("a", encoding="utf-8") as log:
+    log.write(json.dumps(args) + "\\n")
+
+def out(value, headers=False):
+    text = json.dumps(value)
+    sys.stdout.write(("HTTP/2 200\\n\\n" if headers else "") + text + "\\n")
+
+if "-i" in args:
+    out([], headers=True)
+    raise SystemExit(0)
+path = args[-1]
+if path.startswith("repos/baskingspot/gh-actions/tags"):
+    out([{"name": "v1.0.0", "commit": {"sha": "a" * 40}}])
+elif path.startswith("orgs/baskingspot/repos"):
+    out([
+        {"name": ".github", "archived": False, "fork": False, "private": False},
+        {"name": "site", "archived": False, "fork": False, "private": False},
+    ])
+elif path == "orgs/baskingspot":
+    out({"description": __BIO__, "blog": "https://baskingspot.dev"})
+elif path.startswith("repos/baskingspot/.github/releases"):
+    out([])
+elif path.startswith("repos/baskingspot/.github"):
+    out({
+        "name": ".github",
+        "description": "The org repo.",
+        "topics": ["zig", "zig-lang"],
+        "default_branch": "main",
+        "license": {"spdx_id": "MIT"},
+        "private": False,
+        "archived": False,
+        "fork": False,
+    })
+else:
+    out([])
+"""
+
+
+class PublicModeTests(unittest.TestCase):
+    def test_public_metadata_skips_admin_settings(self) -> None:
+        repo = audit.Repo(
+            "x",
+            {
+                "description": "Does a thing.",
+                "topics": ["zig", "zig-lang", "zig-package"],
+                "default_branch": "main",
+                "license": {"spdx_id": "MIT"},
+            },
+            Path("/nonexistent"),
+        )
+        with (
+            patch.object(audit, "check_topics"),
+            patch.object(audit, "check_settings") as settings,
+            patch.object(audit, "check_labels") as labels,
+            patch.object(audit, "check_social") as social,
+        ):
+            audit.check_metadata(repo, {}, public=True)
+            settings.assert_not_called()
+            labels.assert_called_once_with(repo)
+            social.assert_called_once_with(repo)
+        with (
+            patch.object(audit, "check_topics"),
+            patch.object(audit, "check_settings") as settings,
+            patch.object(audit, "check_labels"),
+            patch.object(audit, "check_social"),
+        ):
+            audit.check_metadata(repo, {})
+            settings.assert_called_once_with(repo)
+
+    def test_public_org_skips_admin_calls(self) -> None:
+        org_json = json.dumps(
+            {"description": audit.BIO, "blog": "https://baskingspot.dev"}
+        )
+        with (
+            patch.object(audit.repo_settings, "read_org") as read_org,
+            patch.object(audit.repo_settings, "missing_grants") as missing,
+            patch.object(audit, "run", return_value=org_json),
+        ):
+            self.assertEqual(audit.check_org(None, {}, public=True), [])
+            read_org.assert_not_called()
+            missing.assert_not_called()
+        with (
+            patch.object(
+                audit.repo_settings,
+                "read_org",
+                return_value=audit.repo_settings.want_org(),
+            ) as read_org,
+            patch.object(
+                audit.repo_settings, "missing_grants", return_value={}
+            ) as missing,
+            patch.object(audit, "run", return_value=org_json),
+        ):
+            self.assertEqual(audit.check_org(None, {}), [])
+            read_org.assert_called_once()
+            missing.assert_called_once()
+
+    def test_public_cli_uses_public_listing_and_skips_admin_endpoints(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            bin_dir = root / "bin"
+            bin_dir.mkdir()
+            gh = bin_dir / "gh"
+            gh.write_text(
+                FAKE_GH.replace("__PY__", sys.executable).replace(
+                    "__BIO__", json.dumps(audit.BIO)
+                ),
+                encoding="utf-8",
+            )
+            gh.chmod(0o755)
+            git = bin_dir / "git"
+            git.write_text(
+                "#!/bin/sh\n"
+                'if [ "$1" = "clone" ]; then\n'
+                "  for last; do :; done\n"
+                '  mkdir -p "$last"\n'
+                "fi\n"
+                "exit 0\n",
+                encoding="utf-8",
+            )
+            git.chmod(0o755)
+            log = root / "gh.log"
+            env = {
+                **os.environ,
+                "PATH": f"{bin_dir}:{os.environ['PATH']}",
+                "GH_TOKEN": "test-token",
+                "MOCK_GH_LOG": str(log),
+            }
+            result = subprocess.run(
+                [
+                    sys.executable,
+                    str(Path(__file__).with_name("audit.py")),
+                    "--public",
+                    "--repo",
+                    ".github",
+                ],
+                cwd=root,
+                capture_output=True,
+                text=True,
+                env=env,
+                check=False,
+            )
+            self.assertEqual(result.returncode, 1, result.stderr)
+            calls = [
+                " ".join(json.loads(line)) for line in log.read_text().splitlines()
+            ]
+            self.assertTrue(
+                any(
+                    "orgs/baskingspot/repos?type=public&per_page=100" in c
+                    for c in calls
+                )
+            )
+            self.assertFalse(any("type=all" in c for c in calls))
+            for forbidden in (
+                "actions/permissions",
+                "actions/variables",
+                "actions/secrets",
+                "rulesets",
+                "vulnerability-alerts",
+                "automated-security-fixes",
+                "private-vulnerability-reporting",
+                "code-scanning",
+            ):
+                self.assertFalse(any(forbidden in c for c in calls), forbidden)
+            self.assertIn("public mode skips", result.stdout)
+            self.assertNotIn("secret-repo", result.stdout)
+
+    def test_warnings_do_not_fail_the_audit(self) -> None:
+        repo = audit.Repo("x", {}, Path("/nonexistent"))
+        repo.add("warn", "tooling", "warning")
+        with patch("sys.stdout", io.StringIO()):
+            self.assertEqual(audit.report({"x": repo}, [], []), 0)
+        repo.add("error", "tooling", "error")
+        with patch("sys.stdout", io.StringIO()):
+            self.assertEqual(audit.report({"x": repo}, [], []), 1)
