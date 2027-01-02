@@ -64,13 +64,6 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 """
 
-ACTIONLINT = """# actionlint does not know the ubuntu-26.04 hosted label yet. List it here so
-# the lint passes. Remove this file once the actionlint in nixpkgs knows it.
-self-hosted-runner:
-  labels:
-    - ubuntu-26.04
-"""
-
 # Keep in step with templates/zig-library/.ziglint.zon in baskingspot/nix, so
 # a repo made by `nix flake init` and one made here start the same.
 ZIGLINT = """.{
@@ -578,7 +571,6 @@ def scaffold(
     write(directory, "CHANGELOG.md", render_changelog(name))
     write(directory, "justfile", render_justfile(name, description))
     write(directory, ".ziglint.zon", ZIGLINT)
-    write(directory, ".github/actionlint.yaml", ACTIONLINT)
     write(directory, ".github/workflows/ci.yml", render_ci(sha, tag))
     write(directory, ".github/workflows/zizmor.yml", render_zizmor(sha, tag))
     write(directory, ".github/workflows/release.yml", render_release(sha, tag))

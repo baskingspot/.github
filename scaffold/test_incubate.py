@@ -2,6 +2,8 @@
 
 import hashlib
 import json
+import shutil
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -98,6 +100,63 @@ class PublishTest(unittest.TestCase):
             ),
             edits[0],
         )
+
+
+class ScaffoldTest(unittest.TestCase):
+    def test_scaffold_does_not_write_actionlint_config(self) -> None:
+        written: list[str] = []
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            patch.object(inc, "step"),
+            patch.object(inc, "run", return_value=""),
+            patch.object(inc, "patch_zig_init"),
+            patch.object(
+                inc,
+                "write",
+                side_effect=lambda _directory, rel, _text: written.append(rel),
+            ),
+        ):
+            inc.scaffold(
+                "mylib",
+                Path(tmp) / "mylib",
+                "Does a thing.",
+                "v1.2.3",
+                SHA,
+                "github:baskingspot/nix#zig-library",
+            )
+        self.assertNotIn(".github/actionlint.yaml", written)
+        self.assertIn(".github/workflows/ci.yml", written)
+        self.assertIn(".github/workflows/release.yml", written)
+        self.assertIn(".github/workflows/zizmor.yml", written)
+
+
+class WorkflowLintTest(unittest.TestCase):
+    def test_generated_workflows_pass_stock_actionlint_without_config(self) -> None:
+        actionlint = shutil.which("actionlint")
+        if actionlint is None:
+            self.skipTest("actionlint is not on PATH")
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            subprocess.run(["git", "init", "-q"], cwd=root, check=True)
+            workflows = root / ".github" / "workflows"
+            workflows.mkdir(parents=True)
+            (workflows / "ci.yml").write_text(
+                inc.render_ci(SHA, "v1.2.3"), encoding="utf-8"
+            )
+            (workflows / "release.yml").write_text(
+                inc.render_release(SHA, "v1.2.3"), encoding="utf-8"
+            )
+            (workflows / "zizmor.yml").write_text(
+                inc.render_zizmor(SHA, "v1.2.3"), encoding="utf-8"
+            )
+            result = subprocess.run(
+                [actionlint],
+                cwd=root,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
 
 class TextTest(unittest.TestCase):

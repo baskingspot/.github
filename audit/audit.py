@@ -1786,7 +1786,7 @@ def check_org(site: Repo | None, repos: dict[str, Repo]) -> list[Finding]:
 def dedupe(repos: dict[str, Repo]) -> list[str]:
     """Files and recipes that repeat across repos, as candidates for a shared home."""
     lines: list[str] = []
-    wanted = {"ci.yml", "zizmor.yml", "wrangler.jsonc", "actionlint.yaml"}
+    wanted = {"ci.yml", "zizmor.yml", "wrangler.jsonc"}
     variants: dict[str, dict[str, list[str]]] = {}
     for repo in repos.values():
         for file in repo.path.rglob("*"):
