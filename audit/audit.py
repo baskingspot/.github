@@ -591,6 +591,30 @@ def check_dependencies(repo: Repo) -> None:
 
 
 REQUIREMENT = re.compile(r"^\s*([A-Za-z0-9][A-Za-z0-9._-]*)(?:\[[^\]]*\])?\s*(.*?)\s*$")
+EXACT_VERSION = re.compile(r"==[0-9][^\s*<>=!~,;]*")
+
+
+def normalize_name(name: str) -> str:
+    """A PEP 503 package name."""
+    return re.sub(r"[-_.]+", "-", name).lower()
+
+
+def normalize_spec(spec: str) -> str:
+    """A requirement specifier without whitespace or an environment marker."""
+    return re.sub(r"\s+", "", spec.split(";", 1)[0])
+
+
+def parse_requirement(item: str) -> tuple[str, str] | None:
+    """The normalized package name and specifier of a requirement string."""
+    match = REQUIREMENT.match(item)
+    if match is None:
+        return None
+    return normalize_name(match.group(1)), normalize_spec(match.group(2))
+
+
+def exact_version(spec: str) -> bool:
+    """True when a specifier pins one exact version."""
+    return EXACT_VERSION.fullmatch(spec) is not None
 
 
 def dev_requirements(text: str) -> list[tuple[str, str]]:
@@ -609,13 +633,49 @@ def dev_requirements(text: str) -> list[tuple[str, str]]:
     for item in dev:
         if not isinstance(item, str):
             continue
-        match = REQUIREMENT.match(item)
-        if match is None:
-            continue
-        name = re.sub(r"[-_.]+", "-", match.group(1)).lower()
-        spec = re.sub(r"\s+", "", match.group(2).split(";", 1)[0])
-        requirements.append((name, spec))
+        parsed = parse_requirement(item)
+        if parsed is not None:
+            requirements.append(parsed)
     return requirements
+
+
+def reference_pins(
+    text: str | None, path: str = "infra/pyproject.toml"
+) -> tuple[dict[str, str], list[str]]:
+    """Exact pins from infra's dev group, with errors for a broken reference."""
+    if text is None:
+        return {}, [f"{path}: no pyproject.toml"]
+    try:
+        data = tomllib.loads(text)
+    except tomllib.TOMLDecodeError as error:
+        return {}, [f"{path}: invalid TOML: {error}"]
+    groups = data.get("dependency-groups")
+    dev = groups.get("dev") if isinstance(groups, dict) else None
+    if not isinstance(dev, list):
+        return {}, [f"{path}: no [dependency-groups] dev list"]
+    pins: dict[str, str] = {}
+    errors: list[str] = []
+    for item in dev:
+        if not isinstance(item, str):
+            errors.append(f"{path}: dev entry {item!r} is not a string")
+            continue
+        parsed = parse_requirement(item)
+        if parsed is None:
+            errors.append(f"{path}: cannot read dev pin {item!r}")
+            continue
+        name, spec = parsed
+        if not exact_version(spec):
+            errors.append(
+                f"{path}: {name} pins {spec or 'nothing'}, want an exact == pin"
+            )
+            continue
+        if name in pins:
+            errors.append(f"{path}: {name} is pinned more than once")
+            continue
+        pins[name] = spec
+    if not pins and not errors:
+        errors.append(f"{path}: no dev pins")
+    return pins, errors
 
 
 def python_pin_findings(reference: dict[str, str], path: str, text: str) -> list[str]:
@@ -623,9 +683,12 @@ def python_pin_findings(reference: dict[str, str], path: str, text: str) -> list
     findings: list[str] = []
     for name, spec in dev_requirements(text):
         want = reference.get(name)
-        if want is None or spec == want:
+        if want is None:
             continue
-        findings.append(f"{path}: {name} pins {spec or 'nothing'}, want {want}")
+        if not exact_version(want):
+            findings.append(f"{path}: {name} has no exact infra pin ({want})")
+        elif spec != want:
+            findings.append(f"{path}: {name} pins {spec or 'nothing'}, want {want}")
     return findings
 
 
@@ -633,11 +696,14 @@ def check_python_pins(repo: Repo, reference: dict[str, str]) -> None:
     """Every tracked pyproject.toml dev group agrees with infra's exact pins."""
     if not reference:
         return
+    root = repo.path.resolve()
     for rel in sorted(
-        path for path in tracked_files(repo) if path.endswith("pyproject.toml")
+        path
+        for path in tracked_files(repo)
+        if posixpath.basename(path) == "pyproject.toml"
     ):
         file = repo.path / rel
-        if not file.is_file():
+        if not file.is_file() or not file.resolve().is_relative_to(root):
             continue
         for finding in python_pin_findings(
             reference,
@@ -1773,10 +1839,8 @@ def main() -> int:
         infra = repos.get("infra")
         if infra is None and "infra" in metas:
             infra = Repo("infra", metas["infra"], clone("infra", scratch))
-        python_pins = (
-            dict(dev_requirements(infra.read("pyproject.toml") or ""))
-            if infra is not None
-            else {}
+        python_pins, reference_errors = reference_pins(
+            infra.read("pyproject.toml") if infra is not None else None
         )
         for repo in repos.values():
             check_metadata(repo, roster)
@@ -1796,6 +1860,9 @@ def main() -> int:
             check_site(repo, roster, router)
             check_docker(repo)
         org = ([] if args.repo else check_org(site, repos)) + staged
+        org.extend(
+            Finding("error", "(org)", "python", error) for error in reference_errors
+        )
         repeated = [] if args.repo else dedupe(repos)
         return report(repos, org, repeated)
 

@@ -1077,3 +1077,89 @@ class PythonPinTests(unittest.TestCase):
             errors = [f for f in repo.findings if f.check == "python"]
             self.assertEqual(len(errors), 1)
             self.assertIn("bench/pyproject.toml", errors[0].message)
+
+    def test_reference_pins_accept_exact_pins(self) -> None:
+        pins, errors = audit.reference_pins(self.INFRA)
+        self.assertEqual([], errors)
+        self.assertEqual(
+            pins,
+            {
+                "pytest": "==9.1.1",
+                "moto": "==5.2.4",
+                "ruff": "==0.17.2",
+                "ty": "==0.0.91",
+            },
+        )
+
+    def test_reference_pins_reject_floors_wildcards_and_unpinned_tools(self) -> None:
+        cases = (
+            ('[dependency-groups]\ndev = ["ruff>=0.17.2"]\n', "ruff pins >=0.17.2"),
+            ('[dependency-groups]\ndev = ["ruff==1.*"]\n', "ruff pins ==1.*"),
+            ('[dependency-groups]\ndev = ["ruff"]\n', "ruff pins nothing"),
+        )
+        for text, expected in cases:
+            with self.subTest(text=text):
+                pins, errors = audit.reference_pins(text)
+                self.assertEqual(pins, {})
+                self.assertEqual(len(errors), 1)
+                self.assertIn(expected, errors[0])
+                self.assertIn("want an exact == pin", errors[0])
+
+    def test_reference_pins_surface_a_missing_or_malformed_reference(self) -> None:
+        cases = (
+            None,
+            "not toml [",
+            '[project]\nname = "infra"\n',
+            "[dependency-groups]\ndev = []\n",
+            "[dependency-groups]\ndev = [1]\n",
+        )
+        for text in cases:
+            with self.subTest(text=text):
+                pins, errors = audit.reference_pins(text)
+                self.assertEqual(pins, {})
+                self.assertEqual(len(errors), 1)
+                self.assertIn("infra/pyproject.toml", errors[0])
+
+    def test_an_invalid_reference_pin_cannot_match_a_repo_floor(self) -> None:
+        text = '[dependency-groups]\ndev = ["ruff>=0.17.2"]\n'
+        findings = audit.python_pin_findings(
+            {"ruff": ">=0.17.2"}, "pyproject.toml", text
+        )
+        self.assertEqual(len(findings), 1)
+        self.assertIn("no exact infra pin", findings[0])
+
+    def test_check_matches_basename_and_skips_symlinks_outside_the_clone(
+        self,
+    ) -> None:
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            tempfile.TemporaryDirectory() as outside,
+        ):
+            root = Path(tmp)
+            bench = root / "bench" / "pyproject.toml"
+            bench.parent.mkdir()
+            bench.write_text(
+                '[dependency-groups]\ndev = ["ruff>=0.17.7"]\n', encoding="utf-8"
+            )
+            decoy = root / "bench" / "notpyproject.toml"
+            decoy.write_text(
+                '[dependency-groups]\ndev = ["ruff>=0.16.8"]\n', encoding="utf-8"
+            )
+            outside_file = Path(outside) / "pyproject.toml"
+            outside_file.write_text(
+                '[dependency-groups]\ndev = ["ruff>=0.15.0"]\n', encoding="utf-8"
+            )
+            link = root / "linked" / "pyproject.toml"
+            link.parent.mkdir()
+            link.symlink_to(outside_file)
+            repo = audit.Repo("x", {}, root)
+            tracked = {
+                "bench/pyproject.toml",
+                "bench/notpyproject.toml",
+                "linked/pyproject.toml",
+            }
+            with patch.object(audit, "tracked_files", return_value=tracked):
+                audit.check_python_pins(repo, self.reference())
+            errors = [f.message for f in repo.findings if f.check == "python"]
+            self.assertEqual(len(errors), 1)
+            self.assertIn("bench/pyproject.toml", errors[0])
